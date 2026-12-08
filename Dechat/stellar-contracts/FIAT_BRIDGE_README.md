@@ -86,6 +86,12 @@ default asset. Removed token addresses cannot be registered again.
 `remove_token(token)` enforces those conditions and otherwise returns
 `TokenNotRetirable`.
 
+Fiat deposit limits are charged once using the accepted oracle price and token
+precision at deposit time. The immutable receipt valuation records that price,
+the amount, and the volume-limit state used for the decision; later oracle
+updates do not revalue prior deposits or change their recorded volume. New
+deposits use the then-current accepted price.
+
 ## Scoped Emergency Pauses
 
 `set_pause_scope(scope, paused)` independently controls deposits, new withdrawal
@@ -114,10 +120,11 @@ permissionless oracle-health trip.
   when the versioned adapter cannot return a fresh, accepted aggregate. It
   returns `false`, emits `OracleFailureTripEvent` with the oracle/token/ledger,
   and moves no funds.
-- The breaker blocks `withdraw`, `request_withdrawal`, `execute_withdrawal`,
-  `heartbeat`, and selected admin changes such as `set_limit`. Read-only views
-  remain available; cancellations and emergency recovery keep their existing
-  independent authorization and solvency checks.
+- The breaker blocks `deposit`, `withdraw`, `request_withdrawal`,
+  `execute_withdrawal`, `heartbeat`, `heartbeat_batch`, and `set_limit`.
+  Read-only views remain available; withdrawal cancellation, expiry
+  reclamation, and emergency recovery keep their existing independent
+  authorization and solvency checks.
 
 ### How reset works
 
