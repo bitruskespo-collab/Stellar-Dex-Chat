@@ -102,6 +102,7 @@ fn fiat_volume_uses_token_decimals_and_persists_deposit_valuation() {
     assert_eq!(bridge.get_user_fiat_volume(&user), 1_000);
     FixedPriceFixtureClient::new(&env, &oracle_id)
         .set_price(&token_id, &Some(20_000_000));
+    assert_eq!(bridge.get_user_fiat_volume(&user), 1_000);
     assert_eq!(
         bridge.get_receipt_fiat_valuation(&receipt_id),
         Some(crate::FiatValuation {
@@ -124,6 +125,35 @@ fn fiat_volume_uses_token_decimals_and_persists_deposit_valuation() {
             global_window_start: None,
         })
     );
+
+    assert_eq!(
+        bridge.try_deposit(&user, &10_000_000, &token_id, &Bytes::new(&env), &0, &0, &None),
+        Err(Ok(Error::ExceedsFiatLimit))
+    );
+    assert_eq!(bridge.get_user_fiat_volume(&user), 1_000);
+    assert_eq!(
+        bridge.get_receipt_fiat_valuation(&receipt_id).unwrap().price,
+        10_000_000
+    );
+}
+
+#[test]
+fn unsupported_token_decimals_fail_without_changing_balances_or_accounting() {
+    let env = Env::default();
+    let (bridge, _, token_id, _) = setup(&env);
+    let user = Address::generate(&env);
+    let token = VariableDecimalTokenClient::new(&env, &token_id);
+    token.mint(&user, &20_000_000);
+    token.set_decimals(&19);
+
+    assert_eq!(
+        bridge.try_deposit(&user, &10_000_000, &token_id, &Bytes::new(&env), &0, &0, &None),
+        Err(Ok(Error::TokenInterfaceInvalid))
+    );
+    assert_eq!(token.balance(&user), 20_000_000);
+    assert_eq!(token.balance(&bridge.address), 0);
+    assert_eq!(bridge.get_total_deposited(), 0);
+    assert_eq!(bridge.get_user_fiat_volume(&user), 0);
 }
 
 #[test]
@@ -139,6 +169,9 @@ fn rejected_and_short_token_transfers_roll_back_volume_updates() {
         bridge.try_deposit(&user, &10_000_000, &token_id, &Bytes::new(&env), &0, &0, &None),
         Err(Ok(Error::ShortTransfer))
     );
+    assert_eq!(token.balance(&user), 20_000_000);
+    assert_eq!(token.balance(&bridge.address), 0);
+    assert_eq!(bridge.get_total_deposited(), 0);
     assert_eq!(bridge.get_user_fiat_volume(&user), 0);
 
     token.set_transfer_mode(&1);
@@ -146,6 +179,9 @@ fn rejected_and_short_token_transfers_roll_back_volume_updates() {
         bridge.try_deposit(&user, &10_000_000, &token_id, &Bytes::new(&env), &0, &0, &None),
         Err(Ok(Error::TransferFailed))
     );
+    assert_eq!(token.balance(&user), 20_000_000);
+    assert_eq!(token.balance(&bridge.address), 0);
+    assert_eq!(bridge.get_total_deposited(), 0);
     assert_eq!(bridge.get_user_fiat_volume(&user), 0);
 }
 

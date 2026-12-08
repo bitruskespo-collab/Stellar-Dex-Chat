@@ -126,6 +126,43 @@ fn adapter_rejects_stale_sources_and_excessive_spread() {
 }
 
 #[test]
+fn adapter_ignores_missing_observations_only_while_quorum_and_spread_hold() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|ledger| ledger.sequence_number = 100);
+    let admin = Address::generate(&env);
+    let token = Address::generate(&env);
+    let missing_source = env.register(VersionedFeedFixture, ());
+    let source_a = env.register(VersionedFeedFixture, ());
+    let source_b = env.register(VersionedFeedFixture, ());
+
+    VersionedFeedFixtureClient::new(&env, &source_a).set_observation(
+        &token,
+        &Some(observation(10_000_000, 7, 100)),
+    );
+    VersionedFeedFixtureClient::new(&env, &source_b).set_observation(
+        &token,
+        &Some(observation(10_100_000, 7, 100)),
+    );
+
+    let adapter_id = env.register(OracleAdapter, ());
+    let adapter = OracleAdapterClient::new(&env, &adapter_id);
+    adapter.init(
+        &admin,
+        &vec![&env, missing_source, source_a.clone(), source_b.clone()],
+        &config(100),
+    );
+
+    assert_eq!(adapter.get_aggregated_price(&token), Ok(10_050_000));
+
+    VersionedFeedFixtureClient::new(&env, &source_b).set_observation(&token, &None);
+    assert_eq!(
+        adapter.get_aggregated_price(&token),
+        Err(OracleAdapterError::TooFewSources)
+    );
+}
+
+#[test]
 fn adapter_returns_stable_version_and_overflow_errors() {
     let env = Env::default();
     env.mock_all_auths();
@@ -206,6 +243,7 @@ fn oracle_failure_trip_cannot_reset_until_its_token_price_is_fresh() {
         bridge.try_reset_circuit_breaker(),
         Err(Ok(crate::Error::OraclePriceInvalid))
     );
+    assert!(bridge.is_circuit_breaker_tripped());
 
     feed_a.set_observation(&token, &Some(observation(10_000_000, 7, 100)));
     feed_b.set_observation(&token, &Some(observation(10_000_000, 7, 100)));
