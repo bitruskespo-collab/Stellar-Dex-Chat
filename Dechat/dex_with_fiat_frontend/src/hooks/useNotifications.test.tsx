@@ -35,13 +35,16 @@ describe('useNotifications telemetry', () => {
       result.current.addNotification('tx_submit', 'Transaction submitted');
     });
 
-    await expect(eventPromise).resolves.toMatchObject({
+    const detail = await eventPromise;
+    expect(detail).toMatchObject({
       event: 'notification_added',
       type: 'tx_submit',
-      message: 'Transaction submitted',
       severity: 'info',
       read: false,
     });
+    // Telemetry must never carry message content or ids (#457).
+    expect(detail).not.toHaveProperty('message');
+    expect(detail).not.toHaveProperty('id');
   });
 
   it('dispatches telemetry when a notification is marked as read', async () => {
@@ -59,9 +62,8 @@ describe('useNotifications telemetry', () => {
       result.current.markAsRead(notifications[0].id);
     });
 
-    await expect(eventPromise).resolves.toMatchObject({
-      event: 'notification_marked_read',
-      id: notifications[0].id,
-    });
+    const detail = await eventPromise;
+    expect(detail).toMatchObject({ event: 'notification_marked_read' });
+    expect(detail).not.toHaveProperty('id');
   });
 });

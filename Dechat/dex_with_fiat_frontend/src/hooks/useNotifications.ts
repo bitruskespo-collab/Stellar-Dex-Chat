@@ -91,13 +91,12 @@ class NotificationStore {
       severity: NOTIFICATION_TO_SEVERITY[type],
     });
 
+    // Privacy-safe telemetry (#457): bounded labels only - never the
+    // message body, notification id or other sensitive values.
     dispatchNotificationTelemetry('notification_added', {
-      id: newNotif.id,
       type: newNotif.type,
-      message: newNotif.message,
       severity: NOTIFICATION_TO_SEVERITY[type],
       read: newNotif.read,
-      timestamp: newNotif.timestamp,
     });
   }
 
@@ -106,7 +105,7 @@ class NotificationStore {
       n.id === id ? { ...n, read: true } : n,
     );
     this.emit();
-    dispatchNotificationTelemetry('notification_marked_read', { id });
+    dispatchNotificationTelemetry('notification_marked_read');
   }
 
   markAllAsRead() {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Check, Plus, Trash2, Edit2 } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useTranslation, SupportedLocale } from '@/contexts/TranslationContext';
@@ -17,6 +17,20 @@ import { useAccessibleModal } from '@/hooks/useAccessibleModal';
 import { useChatTelemetry } from '@/hooks/useChatTelemetry';
 import { useBeneficiaries, Beneficiary } from '@/hooks/useBeneficiaries';
 import { useWatchlist } from '@/hooks/useWatchlist';
+import NotificationPreferences from '@/components/NotificationPreferences';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  parseNotificationPreferences,
+  type NotificationPreferences as NotificationPreferencesValue,
+} from '@/lib/notifications/preferences';
+import {
+  derivePushStatus,
+  probePushStatus,
+  type PushRecoveryAction,
+  type PushStatus,
+} from '@/lib/notifications/pushSubscription';
+
+const NOTIFICATION_PREFERENCES_KEY = 'notification-preferences-v1';
 
 interface UserSettingsProps {
   isOpen: boolean;
@@ -43,6 +57,49 @@ export default function UserSettings({ isOpen, onClose }: UserSettingsProps) {
   const { beneficiaries, isLoaded, addBeneficiary, deleteBeneficiary, renameBeneficiary } = useBeneficiaries();
   const { watchlist, isLoaded: watchlistLoaded, addAddress, removeAddress } = useWatchlist();
   const panelRef = useRef<HTMLDivElement>(null);
+  const [notificationPrefs, setNotificationPrefs] =
+    useState<NotificationPreferencesValue>(() =>
+      structuredClone(DEFAULT_NOTIFICATION_PREFERENCES),
+    );
+  const [pushStatus, setPushStatus] = useState<PushStatus>(() =>
+    derivePushStatus({
+      supported: false,
+      permission: 'unsupported',
+      hasSubscription: false,
+    }),
+  );
+
+  useEffect(() => {
+    setNotificationPrefs(
+      parseNotificationPreferences(
+        localStorage.getItem(NOTIFICATION_PREFERENCES_KEY),
+      ),
+    );
+    void probePushStatus().then(setPushStatus);
+  }, []);
+
+  const handleNotificationPrefsChange = (
+    next: NotificationPreferencesValue,
+  ) => {
+    setNotificationPrefs(next);
+    localStorage.setItem(NOTIFICATION_PREFERENCES_KEY, JSON.stringify(next));
+  };
+
+  const handlePushRecoveryAction = async (action: PushRecoveryAction) => {
+    if (
+      (action === 'enable_on_this_device' ||
+        action === 'reauthorize_this_device') &&
+      typeof window !== 'undefined' &&
+      'Notification' in window
+    ) {
+      try {
+        await window.Notification.requestPermission();
+      } catch {
+        // Status is re-probed below; failure never shows as enabled.
+      }
+    }
+    setPushStatus(await probePushStatus());
+  };
 
   // Watchlist states
   const [showAddWatch, setShowAddWatch] = useState(false);
@@ -787,6 +844,25 @@ export default function UserSettings({ isOpen, onClose }: UserSettingsProps) {
               </div>
             </section>
           )}
+
+          {/* Notification preferences, digest and push status (#456, #458, #459) */}
+          <section>
+            <h3
+              className={`text-xs font-semibold uppercase tracking-wider mb-3 ${
+                isDarkMode ? 'text-gray-400' : 'text-gray-500'
+              }`}
+            >
+              Notification Preferences
+            </h3>
+            <NotificationPreferences
+              value={notificationPrefs}
+              onChange={handleNotificationPrefsChange}
+              pushStatus={pushStatus}
+              onPushRecoveryAction={(action) =>
+                void handlePushRecoveryAction(action)
+              }
+            />
+          </section>
         </div>
       </div>
     </>
