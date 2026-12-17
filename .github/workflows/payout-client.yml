@@ -1,0 +1,30 @@
+name: Payout client contract check
+
+on:
+  pull_request:
+    paths:
+      - 'docs/api/payout-openapi.yaml'
+      - 'packages/payout-client/**'
+      - '.github/workflows/payout-client.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/api/payout-openapi.yaml'
+      - 'packages/payout-client/**'
+
+jobs:
+  generated-client-freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Fail when generated client output is stale
+        run: node packages/payout-client/scripts/generate.mjs --check
+      - name: Package version maps to contract version
+        run: |
+          contract=$(grep -m1 -E '^  version:' docs/api/payout-openapi.yaml | awk '{print $2}')
+          package=$(node -p "require('./packages/payout-client/package.json').version")
+          echo "contract=$contract package=$package"
+          test "$contract" = "$package"
