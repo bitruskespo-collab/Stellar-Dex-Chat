@@ -1,0 +1,28 @@
+name: Payout API consumer package
+on:
+  pull_request:
+    paths:
+      - "packages/payout-api-consumer/**"
+      - "docs/api/payout-openapi.yaml"
+      - ".github/workflows/payout-api-consumer.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/payout-api-consumer/**"
+      - "docs/api/payout-openapi.yaml"
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Contract drift check
+        working-directory: packages/payout-api-consumer
+        run: node scripts/check-contract-drift.mjs
+      - name: Package tests and smoke test
+        working-directory: packages/payout-api-consumer
+        run: |
+          node --test test/consumer.test.mjs
+          node test/smoke.mjs

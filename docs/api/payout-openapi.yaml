@@ -37,6 +37,13 @@ paths:
       responses:
         '200':
           description: Payout initiated successfully
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/XCorrelationId'
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
+            Sunset:
+              $ref: '#/components/headers/Sunset'
           content:
             application/json:
               schema:
@@ -141,6 +148,20 @@ paths:
           description: Caller IP is not allowlisted
 
 components:
+  headers:
+    XCorrelationId:
+      description: Non-secret request correlation ID for support/reconciliation; never accepted as authorization. Well-formed client-supplied values are echoed, malformed values replaced.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$'
+    Deprecation:
+      description: RFC 9745 deprecation instant (@<unix-seconds>); present only on deprecated versions/fields, at least 6 months before sunset.
+      schema:
+        type: string
+    Sunset:
+      description: RFC 8594 retirement instant (HTTP-date); present only alongside Deprecation.
+      schema:
+        type: string
   securitySchemes:
     AdminToken:
       type: apiKey

@@ -1,0 +1,17 @@
+{
+  "comment": "Synthetic contract fixtures (#465). No live credentials, accounts, or provider references.",
+  "success": {
+    "initiatePayoutRequest": {
+      "schemaVersion": "v1", "txHash": "synthetic-tx-hash-0001", "contractId": "CSYNTHETICCONTRACT",
+      "amount": "1250.00", "currency": "NGN", "recipientAccount": "0123456789", "bankCode": "058"
+    },
+    "payoutResponse": {
+      "reference": "pay_synthetic_0001", "status": "PROCESSING", "amount": "1250.00",
+      "currency": "NGN", "updatedAt": "2026-12-17T00:00:00Z"
+    }
+  },
+  "errors": {
+    "validationError": { "error": "validation_error", "message": "amount is required", "correlationId": "req_123e4567-e89b-12d3-a456-426614174000" },
+    "unsupportedVersion": { "error": "unsupported_version", "message": "X-API-Version v9 is not supported" }
+  }
+}

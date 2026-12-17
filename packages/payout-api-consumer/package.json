@@ -1,0 +1,25 @@
+{
+  "name": "@stellar-dex-chat/payout-api-consumer",
+  "version": "1.1.0",
+  "description": "Versioned consumer package for the FiatBridge Payout API: typed models, runtime schema validation, correlation IDs, and deprecation metadata.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    "./fixtures": "./fixtures/contract-fixtures.json"
+  },
+  "types": "./src/index.d.ts",
+  "files": ["src", "fixtures", "README.md"],
+  "scripts": {
+    "test": "node --test test/",
+    "smoke": "node test/smoke.mjs",
+    "check:drift": "node scripts/check-contract-drift.mjs"
+  },
+  "payoutApi": {
+    "contractVersion": "1.1.0",
+    "schemaVersion": "v1",
+    "supportedRuntimes": ["node>=20"],
+    "supportPolicy": "See README.md: semver, minimum 6 months deprecation notice."
+  }
+}
