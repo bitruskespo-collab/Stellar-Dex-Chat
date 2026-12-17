@@ -1,0 +1,30 @@
+name: Payout API example
+
+# Verifies the maintained integration example (issue #482) with no
+# dependencies, network, or credentials: dry-run + node:test suite.
+on:
+  pull_request:
+    paths:
+      - 'examples/payout-api-integration/**'
+      - '.github/workflows/payout-example.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'examples/payout-api-integration/**'
+      - '.github/workflows/payout-example.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Example dry-run (offline, synthetic values only)
+        run: node examples/payout-api-integration/index.mjs --dry-run
+      - name: Example unit tests
+        run: node --test examples/payout-api-integration/client.test.mjs

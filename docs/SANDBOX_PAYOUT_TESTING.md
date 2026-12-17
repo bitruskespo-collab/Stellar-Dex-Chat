@@ -42,3 +42,11 @@ unauthorized attempts. It asserts terminal-state monotonicity and
 exactly-once settlement/release invariants after every generated event. The
 fixtures use synthetic references only and contain no credentials or real user
 data.
+
+## Integrator sandbox: scenarios, reset, explorer, example
+
+Deterministic provider scenarios (`success`, `delayed-completion`,
+`rejection`, `timeout-ambiguity`), the resettable namespace-isolated
+sandbox data set, the development-only contract explorer, and the minimal
+integration example are documented in
+[`docs/api/PAYOUT_SANDBOX.md`](./api/PAYOUT_SANDBOX.md) (issues #480-#483).
