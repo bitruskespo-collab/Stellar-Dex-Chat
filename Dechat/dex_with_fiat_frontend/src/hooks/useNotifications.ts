@@ -1,5 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { toastStore, ToastSeverity } from '@/lib/toastStore';
+import {
+  notificationDedupeStore,
+  buildNotificationDedupeKey,
+  deduplicateNotification,
+} from '@/lib/notificationDeduplication';
 
 function dispatchNotificationTelemetry(event: string, detail?: Record<string, unknown>) {
   if (typeof window !== 'undefined') {
@@ -74,31 +79,47 @@ class NotificationStore {
     return this.notifications;
   }
 
-  addNotification(type: NotificationType, message: string) {
-    const newNotif: AppNotification = {
-      id: crypto.randomUUID(),
-      type,
-      message,
-      timestamp: Date.now(),
-      read: false,
+  addNotification(type: NotificationType, message: string, payoutReference?: string) {
+    const deliver = () => {
+      const newNotif: AppNotification = {
+        id: crypto.randomUUID(),
+        type,
+        message,
+        timestamp: Date.now(),
+        read: false,
+      };
+
+      this.notifications = [newNotif, ...this.notifications].slice(0, 50); // Keep last 50
+      this.emit();
+
+      toastStore.addToast({
+        message,
+        severity: NOTIFICATION_TO_SEVERITY[type],
+      });
+
+      dispatchNotificationTelemetry('notification_added', {
+        id: newNotif.id,
+        type: newNotif.type,
+        message: newNotif.message,
+        severity: NOTIFICATION_TO_SEVERITY[type],
+        read: newNotif.read,
+        timestamp: newNotif.timestamp,
+      });
     };
 
-    this.notifications = [newNotif, ...this.notifications].slice(0, 50); // Keep last 50
-    this.emit();
-
-    toastStore.addToast({
-      message,
-      severity: NOTIFICATION_TO_SEVERITY[type],
-    });
-
-    dispatchNotificationTelemetry('notification_added', {
-      id: newNotif.id,
-      type: newNotif.type,
-      message: newNotif.message,
-      severity: NOTIFICATION_TO_SEVERITY[type],
-      read: newNotif.read,
-      timestamp: newNotif.timestamp,
-    });
+    if (payoutReference !== undefined) {
+      const key = buildNotificationDedupeKey(payoutReference, type);
+      const { delivered } = deduplicateNotification(
+        notificationDedupeStore,
+        key,
+        deliver,
+      );
+      if (!delivered) {
+        return; // Suppress duplicate
+      }
+    } else {
+      deliver();
+    }
   }
 
   markAsRead(id: string) {

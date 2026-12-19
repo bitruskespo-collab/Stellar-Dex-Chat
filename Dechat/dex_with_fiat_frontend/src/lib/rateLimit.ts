@@ -402,3 +402,8 @@ export function verifyAndExcludeWebhook(
     return false;
   }
 }
+
+/** Test-only: resets the shared rate limit store to a fresh instance. */
+export function resetRateLimitersForTests(): void {
+  setSharedRateLimitStore(new SharedMemoryRateLimitStore());
+}
