@@ -55,5 +55,37 @@
     "paystack_secret_key": "PREVIEW_PLACEHOLDER_NOT_A_REAL_KEY",
     "payout_provider": "paystack",
     "note": "These are placeholder strings, not real API credentials. The payout provider stub returns a fixed success response in preview mode."
+  },
+  "payout_methods": {
+    "note": "Synthetic corridor-to-payout-method eligibility map for issue #398. Only methods listed for a corridor are selectable in the payout-method selector; unsupported methods cannot be submitted. All values are fabricated for preview/test use only.",
+    "corridors": {
+      "NGN": ["bank_transfer", "mobile_money"],
+      "KES": ["mobile_money"],
+      "GHS": ["mobile_money", "bank_transfer"],
+      "USD": ["bank_transfer"]
+    },
+    "default_method": "bank_transfer"
+  },
+  "beneficiary_nicknames": {
+    "note": "Synthetic configuration for issue #399. Nicknames are user-managed, private labels stored alongside the existing privacy controls; they never overwrite provider-verified beneficiary identity fields. All values are fabricated for preview/test use only.",
+    "max_length": 40,
+    "privacy_scope": "user_private",
+    "distinguished_from_verified_fields": true,
+    "samples": [
+      {
+        "wallet_public_key": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "account_scope": "preview-user-alice",
+        "beneficiary_id": "beneficiary-ngn-001",
+        "nickname": "Mum's Naira account",
+        "provider_verified_name": "SYNTHETIC BENEFICIARY ONE"
+      },
+      {
+        "wallet_public_key": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+        "account_scope": "preview-operator",
+        "beneficiary_id": "beneficiary-kes-002",
+        "nickname": "Rent savings",
+        "provider_verified_name": "SYNTHETIC BENEFICIARY TWO"
+      }
+    ]
   }
 }

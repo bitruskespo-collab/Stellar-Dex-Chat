@@ -179,3 +179,43 @@ cargo test -p <contract-crate> pause_recovery_drill
 
 The drill is deterministic and safe to re-run; it uses only synthetic/public test identifiers and
 never real user data or credentials.
+
+## Payout-method selector fixtures
+
+Payout methods are corridor-scoped: the selector only offers methods enabled for the selected
+destination corridor, and the quote/beneficiary state is tied to the chosen method.
+
+### Corridor eligibility
+
+- Fixtures define at least two corridors with different enabled payout-method sets (e.g. one
+  corridor supporting `bank_transfer` + `cash_pickup`, another supporting only `bank_transfer`).
+- The selector must never offer a method that is disabled for the selected corridor, and must
+  surface an explicit empty/unsupported state when no method is enabled.
+- Switching corridors resets the selected method to a valid option for the new corridor (or to
+  the unsupported state) rather than carrying over an ineligible selection.
+
+### Beneficiary nicknames
+
+Beneficiary nicknames are user-managed, private labels attached to a verified beneficiary. They
+are strictly local metadata and never mutate provider-held identity data.
+
+- **Distinct from verified fields** — a nickname is stored and rendered separately from
+  provider-verified fields (legal name, bank/account identifiers). Fixtures assert the nickname is
+  visually and structurally distinguished from verified data and is never sent to the provider.
+- **Bounded length** — nicknames are trimmed and length-bounded (max 40 characters); fixtures
+  cover empty/whitespace-only input, the exact boundary, and over-length rejection.
+- **Privacy controls** — nicknames are stored with the existing account-scoped privacy controls
+  (keyed by wallet address + network passphrase, matching the cache partitioning scheme) and are
+  redacted from chat search/export output like other payout-sensitive metadata.
+- **Edits, deletion, and scope changes** — fixtures cover editing a nickname, deleting it (which
+  restores display of the provider-verified label), and wallet/account scope changes (a nickname
+  set under one account must not appear under another account or network).
+
+### Running the payout-method fixtures
+
+```bash
+pnpm test:unit -- payout-method
+```
+
+Payout-method and nickname fixtures are deterministic and synthetic: they use only public test
+addresses and network passphrases, never real user data or credentials.
