@@ -91,7 +91,7 @@ export interface TransferStatusRecord {
     | 'invalid_transition'
     | 'error';
   nextRetryAt?: number;
-  history?: PayoutTransitionRecord[];
+  providerReference?: string;
 }
 
 export interface TransitionPayoutParams {
@@ -104,6 +104,7 @@ export interface TransitionPayoutParams {
   clientSessionId?: string;
   failureReason?: string;
   timestamp?: string;
+  updatedAt?: string;
 }
 
 // Key is the transfer reference
@@ -115,55 +116,47 @@ export function getTransferStatus(
   return transferStore.get(reference);
 }
 
-export function transitionPayoutStatus({
-  reference,
-  targetStatus,
-  actor,
-  providerReference,
-  reason,
-  amount,
-  clientSessionId,
-  failureReason,
-  timestamp = new Date().toISOString(),
-}: TransitionPayoutParams): TransferStatusRecord {
-  const existing = transferStore.get(reference);
+export function transitionPayoutStatus(params: TransitionPayoutParams): TransferStatusRecord {
+  const existing = transferStore.get(params.reference);
   const currentStatus: PayoutStatus | 'none' = existing?.status ?? 'none';
 
-  if (existing && currentStatus === targetStatus) {
+  if (existing && currentStatus === params.targetStatus) {
     return existing;
   }
 
-  validatePayoutTransition(currentStatus, targetStatus, reference);
+  validatePayoutTransition(currentStatus, params.targetStatus, params.reference);
 
+  const timestamp = params.timestamp ?? params.updatedAt ?? new Date().toISOString();
   const transitionRecord: PayoutTransitionRecord = {
     fromStatus: currentStatus,
-    toStatus: targetStatus,
-    actor,
-    providerReference: providerReference ?? existing?.providerReference,
+    toStatus: params.targetStatus,
+    actor: params.actor,
+    providerReference: params.providerReference ?? existing?.providerReference,
     timestamp,
-    reason,
+    reason: params.reason,
   };
 
   const history = existing?.history
     ? [...existing.history, transitionRecord]
     : [transitionRecord];
+
   const parsedTimestamp = Date.parse(timestamp);
   const updatedRecord: TransferStatusRecord = {
     ...existing,
-    reference,
-    status: targetStatus,
-    amount: amount ?? existing?.amount ?? 0,
-    failureReason: failureReason ?? existing?.failureReason,
+    reference: params.reference,
+    status: params.targetStatus,
+    amount: params.amount ?? existing?.amount ?? 0,
+    failureReason: params.failureReason ?? existing?.failureReason,
     updatedAt: timestamp,
     updatedAtMs: Number.isNaN(parsedTimestamp)
       ? existing?.updatedAtMs
       : parsedTimestamp,
-    clientSessionId: clientSessionId ?? existing?.clientSessionId,
-    providerReference: providerReference ?? existing?.providerReference,
+    clientSessionId: params.clientSessionId ?? existing?.clientSessionId,
+    providerReference: params.providerReference ?? existing?.providerReference,
     history,
   };
 
-  transferStore.set(reference, updatedRecord);
+  transferStore.set(params.reference, updatedRecord);
   return updatedRecord;
 }
 
@@ -203,97 +196,16 @@ export function setTransferStatus(
   return merged;
 }
 
-export function transitionPayoutStatus(input: {
-  reference: string;
-  targetStatus: PayoutStatus;
-  actor: PayoutActor | string;
-  providerReference?: string;
-  reason?: string;
-  amount?: number;
-  updatedAt?: string;
-  clientSessionId?: string;
-}): TransferStatusRecord {
-  const current = getTransferStatus(input.reference);
-  const currentStatus = current?.status ?? 'none';
-  validatePayoutTransition(currentStatus, input.targetStatus, input.reference);
-
-  if (currentStatus === input.targetStatus && current) return current;
-
-  const timestamp = input.updatedAt || new Date().toISOString();
-  const transition: PayoutTransitionRecord = {
-    fromStatus: currentStatus,
-    toStatus: input.targetStatus,
-    actor: input.actor,
-    providerReference: input.providerReference,
-    timestamp,
-    reason: input.reason,
-  };
-  return setTransferStatus({
-    reference: input.reference,
-    status: input.targetStatus,
-    amount: input.amount ?? current?.amount ?? 0,
-    amountMinor: current?.amountMinor,
-    currency: current?.currency,
-    failureReason: input.targetStatus === 'failed' ? input.reason : undefined,
-    updatedAt: timestamp,
-    clientSessionId: input.clientSessionId ?? current?.clientSessionId,
-    history: [...(current?.history ?? []), transition],
-  });
-}
-
 export function getAllTransfers(): TransferStatusRecord[] {
   return Array.from(transferStore.values());
-}
-
-export function transitionPayoutStatus(params: {
-  reference: string;
-  targetStatus: PayoutStatus;
-  actor: PayoutActor | string;
-  providerReference?: string;
-  reason?: string;
-  amount?: number;
-  updatedAt?: string;
-  clientSessionId?: string;
-  failureReason?: string;
-}): TransferStatusRecord {
-  const existing = transferStore.get(params.reference);
-  const currentStatus = existing?.status;
-  validatePayoutTransition(
-    currentStatus || 'none',
-    params.targetStatus,
-    params.reference,
-  );
-
-  if (currentStatus === params.targetStatus) {
-    return existing!;
-  }
-
-  const timestamp = params.updatedAt || new Date().toISOString();
-  const record: TransferStatusRecord = {
-    reference: params.reference,
-    status: params.targetStatus,
-    amount: params.amount ?? existing?.amount ?? 0,
-    updatedAt: timestamp,
-    clientSessionId: params.clientSessionId ?? existing?.clientSessionId,
-    failureReason: params.failureReason ?? existing?.failureReason,
-    history: [
-      ...(existing?.history || []),
-      {
-        fromStatus: currentStatus || 'none',
-        toStatus: params.targetStatus,
-        actor: params.actor,
-        providerReference: params.providerReference,
-        timestamp,
-        reason: params.reason,
-      },
-    ],
-  };
-
-  transferStore.set(params.reference, record);
-  return record;
 }
 
 export function clearTransferStore(): void {
   transferStore.clear();
   replayCache.clear();
+}
+
+/** Test-only: resets the in-memory transfer store and replay cache. */
+export function resetTransferStoreForTests(): void {
+  clearTransferStore();
 }

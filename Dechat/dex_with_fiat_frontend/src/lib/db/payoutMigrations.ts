@@ -149,6 +149,44 @@ export const PAYOUT_MIGRATIONS: MigrationStep[] = [
       DROP TABLE IF EXISTS payout_webhook_events;
     `,
   },
+  {
+    version: 4,
+    name: 'create_notification_preferences_table',
+    upSql: `
+      -- Per-user, per-event notification preferences (Issue #449).
+      -- Preferences are versioned: the schema_version column lets a migration
+      -- runner apply forward migrations to stored rows without data loss.
+      -- Mandatory security events are enforced at the application layer and
+      -- are never stored here; a row for 'risk_warning' has no effect.
+      CREATE TABLE IF NOT EXISTS user_notification_preferences (
+        user_id VARCHAR(128) NOT NULL,
+        event_type VARCHAR(64) NOT NULL,
+        channel VARCHAR(32) NOT NULL,
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        schema_version SMALLINT NOT NULL DEFAULT 1,
+        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, event_type, channel)
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_notification_prefs_user
+        ON user_notification_preferences(user_id);
+      -- Allowed channels: in_app, email, push.
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'user_notification_preferences_channel_check'
+        ) THEN
+          ALTER TABLE user_notification_preferences
+            ADD CONSTRAINT user_notification_preferences_channel_check
+            CHECK (channel IN ('in_app', 'email', 'push'));
+        END IF;
+      END
+      $$;
+    `,
+    downSql: `
+      DROP TABLE IF EXISTS user_notification_preferences;
+    `,
+  },
 ];
 
 /**
