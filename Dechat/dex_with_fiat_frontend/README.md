@@ -148,3 +148,17 @@ Focused automated coverage verifies:
 - Editing and deleting a nickname.
 - Wallet/account scope changes, confirming nicknames are isolated per scope
   and do not leak across scopes.
+
+## Stellar market data and swap quotes
+
+The typed helpers under `src/lib/stellar` provide:
+
+- a versioned, network-scoped asset directory with deterministic fixtures;
+- normalized Horizon SDEX order-book reads with pagination and staleness
+  metadata; and
+- timeout-aware route quote comparison backed by a runtime-validated,
+  versioned swap quote schema.
+
+Consumers should treat an order book as live only when `stale` is false and
+`complete` is true. Quote consumers should validate values through
+`parseSwapQuote` (or `swapQuoteSchema`) before use or serialization.
