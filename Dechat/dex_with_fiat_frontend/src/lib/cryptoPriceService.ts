@@ -9,9 +9,20 @@ export interface CryptoPrice {
 
 export type PriceSource = 'live' | 'cache' | 'fallback';
 
+/**
+ * Freshness state of a market value.
+ * - `fresh`: value was fetched within the freshness window.
+ * - `stale`: value is older than the freshness window (or came from a fallback).
+ * - `unavailable`: no value could be obtained.
+ */
+export type PriceFreshness = 'fresh' | 'stale' | 'unavailable';
+
 export interface CryptoPriceResult {
   prices: CryptoPrice;
   stale: boolean;
+  freshness: PriceFreshness;
+  /** Epoch ms when the underlying market data was observed, or null if unavailable. */
+  lastUpdated: number | null;
   source: PriceSource;
   providerResponseId: string | null;
 }
@@ -19,6 +30,9 @@ export interface CryptoPriceResult {
 export interface TokenPriceQuote {
   price: number;
   stale: boolean;
+  freshness: PriceFreshness;
+  /** Epoch ms when the underlying market data was observed, or null if unavailable. */
+  lastUpdated: number | null;
   source: PriceSource;
   providerResponseId: string | null;
 }
@@ -30,6 +44,8 @@ export interface TokenPriceData {
   };
   lastUpdated: number;
   providerResponseId: string | null;
+  /** Monotonic sequence number of the request that produced this entry. */
+  requestSequence: number;
 }
 
 export interface TokenPriceWithChange {
@@ -67,6 +83,53 @@ export const SUPPORTED_CURRENCIES = [
 const priceCache: Map<string, TokenPriceData> = new Map();
 const inflightRequests: Map<string, Promise<TokenPriceQuote>> = new Map();
 const CACHE_DURATION = 2 * 60 * 1000; // 2 minutes
+
+// Monotonic request sequence used to reject out-of-order (delayed) responses.
+let requestSequenceCounter = 0;
+// Highest sequence number whose response has been applied to the cache.
+let lastAppliedSequence = 0;
+
+function nextRequestSequence(): number {
+  requestSequenceCounter += 1;
+  return requestSequenceCounter;
+}
+
+/**
+ * Determine the freshness of a cached entry at the given time.
+ * Exported for tests and UI helpers.
+ */
+export function getPriceFreshness(
+  lastUpdated: number | null | undefined,
+  now: number = Date.now(),
+): PriceFreshness {
+  if (lastUpdated === null || lastUpdated === undefined) return 'unavailable';
+  if (!Number.isFinite(lastUpdated)) return 'unavailable';
+  return now - lastUpdated < CACHE_DURATION ? 'fresh' : 'stale';
+}
+
+/**
+ * Read the cached market value for a token/currency pair without triggering a
+ * network request. Returns `null` when nothing is cached.
+ */
+export function getCachedTokenPrice(
+  tokenSymbol: string,
+  vsCurrency: string = 'usd',
+  now: number = Date.now(),
+): TokenPriceQuote | null {
+  const cacheKey = `${tokenSymbol.toUpperCase()}_${vsCurrency.toLowerCase()}`;
+  const cached = priceCache.get(cacheKey);
+  const price = cached?.prices[vsCurrency.toLowerCase()];
+  if (!cached || price === undefined) return null;
+  const freshness = getPriceFreshness(cached.lastUpdated, now);
+  return {
+    price,
+    stale: freshness !== 'fresh',
+    freshness,
+    lastUpdated: cached.lastUpdated,
+    source: freshness === 'fresh' ? 'cache' : 'cache',
+    providerResponseId: cached.providerResponseId,
+  };
+}
 
 async function fetchCoinGeckoPrices(
   tokenSymbols: string[],
@@ -117,25 +180,46 @@ export async function fetchCryptoPrices(
   tokenSymbols: string[],
   vsCurrencies: string[] = ['usd', 'eur', 'gbp', 'ngn'],
 ): Promise<CryptoPriceResult> {
+  const sequence = nextRequestSequence();
   try {
     const { prices, providerResponseId } = await fetchCoinGeckoPrices(
       tokenSymbols,
       vsCurrencies,
     );
     const lastUpdated = Date.now();
-    Object.entries(prices).forEach(([symbol, currencies]) => {
-      Object.entries(currencies).forEach(([currency, price]) => {
-        if (SUPPORTED_CURRENCIES.includes(currency) && Number.isFinite(price)) {
-          priceCache.set(`${symbol}_${currency}`, {
-            tokenSymbol: symbol,
-            prices: { [currency]: price },
-            lastUpdated,
-            providerResponseId,
-          });
-        }
+    // Reject delayed responses that arrive after a newer response was applied.
+    const isOutdated = sequence < lastAppliedSequence;
+    if (!isOutdated) {
+      lastAppliedSequence = sequence;
+      Object.entries(prices).forEach(([symbol, currencies]) => {
+        Object.entries(currencies).forEach(([currency, price]) => {
+          if (
+            SUPPORTED_CURRENCIES.includes(currency) &&
+            Number.isFinite(price)
+          ) {
+            const cacheKey = `${symbol}_${currency}`;
+            const existing = priceCache.get(cacheKey);
+            // Never let an older observation overwrite a newer one.
+            if (existing && existing.lastUpdated > lastUpdated) return;
+            priceCache.set(cacheKey, {
+              tokenSymbol: symbol,
+              prices: { [currency]: price },
+              lastUpdated,
+              providerResponseId,
+              requestSequence: sequence,
+            });
+          }
+        });
       });
-    });
-    return { prices, stale: false, source: 'live', providerResponseId };
+    }
+    return {
+      prices,
+      stale: false,
+      freshness: 'fresh',
+      lastUpdated,
+      source: 'live',
+      providerResponseId,
+    };
   } catch (error) {
     console.error('Error fetching crypto prices:', error);
     const fallbackPrices = getFallbackPrices(tokenSymbols, vsCurrencies);
@@ -143,6 +227,7 @@ export async function fetchCryptoPrices(
     let usedFallback = false;
     let usedCache = false;
     let providerResponseId: string | null = null;
+    let oldestCacheTimestamp: number | null = null;
 
     tokenSymbols.forEach((symbol) => {
       const tokenSymbol = symbol.toUpperCase();
@@ -155,6 +240,10 @@ export async function fetchCryptoPrices(
         if (cachedPrice !== undefined) {
           usedCache = true;
           providerResponseId ??= cached.providerResponseId;
+          oldestCacheTimestamp =
+            oldestCacheTimestamp === null
+              ? cached.lastUpdated
+              : Math.min(oldestCacheTimestamp, cached.lastUpdated);
         }
         if (price !== undefined) {
           prices[tokenSymbol] ??= {};
@@ -166,9 +255,20 @@ export async function fetchCryptoPrices(
       });
     });
 
+    const hasAnyPrice = Object.keys(prices).length > 0;
+    const freshness: PriceFreshness = !hasAnyPrice
+      ? 'unavailable'
+      : usedFallback || !usedCache
+        ? 'stale'
+        : getPriceFreshness(oldestCacheTimestamp) === 'fresh'
+          ? 'fresh'
+          : 'stale';
+
     return {
       prices,
-      stale: true,
+      stale: freshness !== 'fresh',
+      freshness,
+      lastUpdated: usedCache ? oldestCacheTimestamp : null,
       source: usedFallback || !usedCache ? 'fallback' : 'cache',
       providerResponseId,
     };
@@ -267,12 +367,15 @@ export async function getTokenPriceWithStatus(
 ): Promise<TokenPriceQuote> {
   const cacheKey = `${tokenSymbol.toUpperCase()}_${vsCurrency.toLowerCase()}`;
   const cached = priceCache.get(cacheKey);
+  const now = Date.now();
 
   // Return cached data if it's still fresh
-  if (cached && Date.now() - cached.lastUpdated < CACHE_DURATION) {
+  if (cached && getPriceFreshness(cached.lastUpdated, now) === 'fresh') {
     return {
       price: cached.prices[vsCurrency.toLowerCase()] ?? 0,
       stale: false,
+      freshness: 'fresh',
+      lastUpdated: cached.lastUpdated,
       source: 'cache',
       providerResponseId: cached.providerResponseId,
     };
@@ -285,14 +388,28 @@ export async function getTokenPriceWithStatus(
   }
 
   const promise = fetchCryptoPrices([tokenSymbol], [vsCurrency]).then(
-    (result) => ({
-      price:
-        result.prices[tokenSymbol.toUpperCase()]?.[vsCurrency.toLowerCase()] ??
-        0,
-      stale: result.stale,
-      source: result.source,
-      providerResponseId: result.providerResponseId,
-    }),
+    (result) => {
+      const price =
+        result.prices[tokenSymbol.toUpperCase()]?.[vsCurrency.toLowerCase()];
+      if (price === undefined) {
+        return {
+          price: 0,
+          stale: true,
+          freshness: 'unavailable' as PriceFreshness,
+          lastUpdated: null,
+          source: result.source,
+          providerResponseId: result.providerResponseId,
+        };
+      }
+      return {
+        price,
+        stale: result.stale,
+        freshness: result.freshness,
+        lastUpdated: result.lastUpdated,
+        source: result.source,
+        providerResponseId: result.providerResponseId,
+      };
+    },
   );
   inflightRequests.set(cacheKey, promise);
 
@@ -355,6 +472,8 @@ export async function getMultipleTokenPrices(
  */
 export function clearPriceCache(): void {
   priceCache.clear();
+  inflightRequests.clear();
+  lastAppliedSequence = requestSequenceCounter;
 }
 
 /**
@@ -415,6 +534,8 @@ export interface LockedQuote {
   lockedAt: number;
   expiresAt: number;
   stale: boolean;
+  freshness: PriceFreshness;
+  lastUpdated: number | null;
   source: PriceSource;
 }
 
@@ -441,6 +562,12 @@ function isLockedQuote(value: unknown): value is LockedQuote {
     typeof quote.expiresAt === 'number' &&
     Number.isFinite(quote.expiresAt) &&
     typeof quote.stale === 'boolean' &&
+    (quote.freshness === 'fresh' ||
+      quote.freshness === 'stale' ||
+      quote.freshness === 'unavailable') &&
+    (quote.lastUpdated === null ||
+      (typeof quote.lastUpdated === 'number' &&
+        Number.isFinite(quote.lastUpdated))) &&
     (quote.source === 'live' ||
       quote.source === 'cache' ||
       quote.source === 'fallback')
@@ -457,6 +584,14 @@ export async function fetchLockedQuote(
   amount: number,
   fiatCurrency: string = 'ngn',
 ): Promise<LockedQuote> {
+  // Never silently reuse a stale cached value for a new quote: require a
+  // fresh market value before requesting a lock.
+  const cached = getCachedTokenPrice(tokenSymbol, fiatCurrency);
+  if (cached && cached.freshness !== 'fresh') {
+    throw new Error(
+      `Market data for ${tokenSymbol}/${fiatCurrency.toUpperCase()} is ${cached.freshness}; refresh prices before requesting a new quote`,
+    );
+  }
   const response = await fetch('/api/fx-quote', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -484,6 +619,11 @@ export async function fetchLockedQuote(
         ? result.message
         : `Failed to obtain an FX quote for ${tokenSymbol}`;
     throw new Error(message);
+  }
+  if (result.data.freshness !== 'fresh') {
+    throw new Error(
+      `Quote for ${tokenSymbol} is based on ${result.data.freshness} market data`,
+    );
   }
   return result.data;
 }

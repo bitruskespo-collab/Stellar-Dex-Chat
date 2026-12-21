@@ -148,3 +148,152 @@ Focused automated coverage verifies:
 - Editing and deleting a nickname.
 - Wallet/account scope changes, confirming nicknames are isolated per scope
   and do not leak across scopes.
+
+## Issuer metadata refresh and cache invalidation
+
+Asset metadata (issuer name, trust labels, and related issuer details) is
+cached with a bounded lifetime so issuer changes do not leave indefinitely
+stale trust labels.
+
+### Developer behavior
+
+- Every cache entry records its **source** (the origin the value was fetched
+  from) and its **expiry** timestamp, so the age and provenance of a label are
+  always known.
+- Entries are refreshed once their expiry passes. Refresh is bounded: only one
+  refresh per entry is in flight at a time, and concurrent callers share the
+  result of that refresh instead of issuing duplicate requests.
+- If a refresh fails, the last-known value is preserved and marked as
+  **stale** rather than being dropped or replaced with an empty value. Stale
+  entries are retried on the next refresh opportunity.
+- Invalidation is deterministic: invalidating an entry (or a whole source)
+  removes it immediately and any in-flight refresh that started before the
+  invalidation is discarded, so a late response can never repopulate an
+  invalidated entry.
+
+### Operator configuration
+
+- The refresh policy is configured through the metadata cache settings:
+  - `metadataCacheTtlMs` — maximum age of a cached entry before it is
+    considered expired and eligible for refresh.
+  - `metadataRefreshTimeoutMs` — upper bound on a single refresh attempt.
+  - `metadataStaleGraceMs` — how long a stale last-known value may continue to
+    be served (with a stale marker) while refreshes fail.
+- No additional configuration is required to enable the stale fallback; it is
+  always applied when a refresh fails.
+
+### Tests
+
+Focused automated coverage verifies:
+
+- Expiry: entries past their TTL are refreshed and updated.
+- Failure: a failed refresh preserves the last-known value with a stale marker.
+- Concurrent refresh: simultaneous callers trigger a single refresh and share
+  its result, and a response arriving after invalidation is discarded.
+
+## Network-aware asset compatibility
+
+Asset selection is validated against a network-specific manifest so users
+cannot select assets that are not available on the currently connected Stellar
+network.
+
+### Developer behavior
+
+- Each supported network (for example, mainnet and testnet) has its own asset
+  manifest listing the assets that are available on that network.
+- Every asset selection is validated against the manifest for the currently
+  connected network **before** a quote or transaction is created. An asset that
+  is not in the manifest for the active network cannot be selected or used to
+  build a quote or transaction.
+- When the connected account or network changes, any selection that is
+  incompatible with the new network is invalidated, and the UI displays a
+  recovery action (for example, re-selecting a compatible asset or switching
+  back to the network where the asset is available).
+
+### Operator configuration
+
+- Asset availability is driven by the network-specific manifest. Keep the
+  manifest for each supported network current so the compatibility checks
+  reflect the assets you actually support.
+- No additional frontend configuration is required; the manifest for the
+  active network is selected automatically from the connected network.
+
+### Tests
+
+Focused automated coverage verifies:
+
+- Success: assets present in the active network's manifest can be selected and
+  used for quotes and transactions.
+- Failure: assets absent from the active network's manifest are rejected before
+  quote or transaction creation.
+- Account/network changes invalidate incompatible selections and surface the
+  recovery action.
+
+## Market-data freshness
+
+Price and order-book views expose the timestamp and freshness state of the
+market values used in trading decisions.
+
+### User-visible behavior
+
+- Each market value is labeled with one of three distinguishable states:
+  **fresh**, **stale**, or **unavailable**, together with the timestamp of the
+  value it was derived from.
+- Stale values are never silently reused for a new quote. When a quote is
+  requested and the underlying market data is stale, the UI surfaces the stale
+  state instead of presenting the old value as current.
+- When no usable value exists, the **unavailable** state is shown rather than a
+  fabricated or zero value.
+- Out-of-order responses are handled: a delayed response that arrives after a
+  newer response is discarded and does not overwrite the fresher value.
+
+### Operator configuration
+
+- Freshness thresholds are configured through the market-data settings:
+  - `marketDataFreshnessMs` — age below which a value is considered fresh.
+  - `marketDataStaleMs` — age above which a value is considered unavailable
+    for new quotes.
+- No additional configuration is required to enable the unavailable state; it
+  is shown whenever no usable value is available.
+
+### Tests
+
+Focused automated coverage verifies:
+
+- Fresh, stale, and unavailable states are distinguishable using controlled
+  clocks.
+- Stale values are not reused for a new quote.
+- A delayed response arriving after a newer response is discarded.
+
+## Liquidity-aware swap warnings
+
+The swap review step warns when a route's quoted size is large relative to
+available liquidity or produces a material price impact.
+
+### User-visible behavior
+
+- Warnings are shown on the swap review step when the quoted size exceeds the
+  configured share of available liquidity or when the measured price impact
+  exceeds the configured threshold.
+- Each warning displays the measured impact and the timestamp of the quote it
+  was computed from.
+- Warnings are advisory only: they never replace or relax the exact
+  minimum-received protection shown on the review step.
+
+### Operator configuration
+
+- Warning thresholds are explicit configuration:
+  - `swapLiquidityWarningRatio` — maximum fraction of available liquidity a
+    quoted size may represent before a warning is shown.
+  - `swapPriceImpactWarningBps` — maximum price impact (in basis points)
+    before a warning is shown.
+- Thresholds are inclusive boundaries: a value exactly at the threshold does
+  not trigger a warning; a value above it does.
+
+### Tests
+
+Focused automated coverage verifies:
+
+- Threshold boundaries: values at and just above each configured threshold.
+- Warnings display the measured impact and quote timestamp.
+- The exact minimum-received protection is unchanged when a warning is shown.

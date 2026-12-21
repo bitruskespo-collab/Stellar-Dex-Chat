@@ -4,28 +4,40 @@ import { useState, useEffect, useRef, useCallback, useId } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import { fetchTickerData, TickerData } from '@/lib/cryptoPriceService';
 
+export type MarketDataFreshness = 'fresh' | 'stale' | 'unavailable';
+
 interface PriceTickerProps {
   symbols?: string[];
   currency?: string;
   refreshInterval?: number;
+  /** Age after which previously fetched values are considered stale. Defaults to 2x refreshInterval. */
+  staleAfter?: number;
 }
 
 export default function PriceTicker({
   symbols = ['XLM', 'ETH', 'BTC'],
   currency = 'usd',
   refreshInterval = 60000, // 60 seconds default
+  staleAfter,
 }: PriceTickerProps) {
   const [prices, setPrices] = useState<TickerData>({});
   const [error, setError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isStale, setIsStale] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const [now, setNow] = useState<number>(() => Date.now());
   const refreshTimeoutRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef(0);
   const hasPreviousDataRef = useRef(false);
   const fetchPricesRef = useRef<(() => Promise<void>) | null>(null);
   const isMounted = useRef(true);
+  const requestSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
   const kbHelpId = useId();
+
+  const staleThreshold = staleAfter ?? refreshInterval * 2;
+=======
 
   useEffect(() => {
     isMounted.current = true;
@@ -68,35 +80,43 @@ export default function PriceTicker({
       retryTimeoutRef.current = null;
     }
 
-    try {
-      if (isMounted.current) setError(false);
-      const newPrices = await fetchTickerData(symbols, currency);
-      if (!isMounted.current) return;
+    const requestSeq = ++requestSeqRef.current;
 
-      if (Object.keys(newPrices).length > 0) {
-        setPrices(newPrices);
-        hasPreviousDataRef.current = true;
-        setIsStale(false);
-        retryCountRef.current = 0;
-      } else {
-        setError(true);
-        if (hasPreviousDataRef.current) setIsStale(true);
-        const delay = Math.min(1000 * Math.pow(2, retryCountRef.current), 30000);
-        retryCountRef.current++;
-        retryTimeoutRef.current = setTimeout(() => {
-          if (isMounted.current && fetchPricesRef.current) void fetchPricesRef.current();
-        }, delay);
-      }
-    } catch (err) {
-      console.error('Failed to fetch ticker data:', err);
-      if (!isMounted.current) return;
-      setError(true);
-      if (hasPreviousDataRef.current) setIsStale(true);
+    const scheduleRetry = () => {
       const delay = Math.min(1000 * Math.pow(2, retryCountRef.current), 30000);
       retryCountRef.current++;
       retryTimeoutRef.current = setTimeout(() => {
         if (isMounted.current && fetchPricesRef.current) void fetchPricesRef.current();
       }, delay);
+    };
+
+    try {
+      if (isMounted.current) setError(false);
+      const newPrices = await fetchTickerData(symbols, currency);
+      if (!isMounted.current) return;
+      // Ignore responses that arrive after a newer request has already been applied.
+      if (requestSeq < appliedSeqRef.current) return;
+
+      if (Object.keys(newPrices).length > 0) {
+        appliedSeqRef.current = requestSeq;
+        setPrices(newPrices);
+        hasPreviousDataRef.current = true;
+        setIsStale(false);
+        setLastUpdatedAt(Date.now());
+        setNow(Date.now());
+        retryCountRef.current = 0;
+      } else {
+        setError(true);
+        if (hasPreviousDataRef.current) setIsStale(true);
+        scheduleRetry();
+      }
+    } catch (err) {
+      console.error('Failed to fetch ticker data:', err);
+      if (!isMounted.current) return;
+      if (requestSeq < appliedSeqRef.current) return;
+      setError(true);
+      if (hasPreviousDataRef.current) setIsStale(true);
+      scheduleRetry();
     } finally {
       if (isMounted.current) setIsLoading(false);
     }
@@ -122,6 +142,39 @@ export default function PriceTicker({
       if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
     };
   }, [fetchPrices, refreshInterval]);
+
+  // Keep the displayed clock moving so freshness can be derived from the last update time.
+  useEffect(() => {
+    const tick = setInterval(() => {
+      if (isMounted.current) setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(tick);
+  }, []);
+
+  const hasData = Object.keys(prices).length > 0;
+  const ageMs = lastUpdatedAt !== null ? Math.max(0, now - lastUpdatedAt) : null;
+  const isExpired = ageMs !== null && ageMs > staleThreshold;
+  const freshness: MarketDataFreshness = !hasData
+    ? 'unavailable'
+    : isStale || isExpired
+      ? 'stale'
+      : 'fresh';
+
+  const formatAge = (ms: number) => {
+    const seconds = Math.floor(ms / 1000);
+    if (seconds < 60) return `${seconds}s ago`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.floor(minutes / 60);
+    return `${hours}h ago`;
+  };
+
+  const formatTimestamp = (ts: number) =>
+    new Date(ts).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
 
   const [currentPage, setCurrentPage] = useState(0);
 
@@ -165,10 +218,20 @@ export default function PriceTicker({
 
   if (error && Object.keys(prices).length === 0) {
     return (
-      <div className="theme-surface-muted rounded-lg border theme-border p-3">
-        <p className="theme-text-secondary text-sm text-center py-2">
-          Prices unavailable
-        </p>
+      <div
+        className="theme-surface-muted rounded-lg border theme-border p-3"
+        data-testid="price-ticker"
+        data-freshness="unavailable"
+      >
+        <div className="flex items-center justify-center gap-1.5 py-2">
+          <span
+            className="w-2 h-2 rounded-full bg-red-500"
+            aria-hidden
+          />
+          <p className="theme-text-secondary text-sm text-center">
+            Prices unavailable
+          </p>
+        </div>
       </div>
     );
   }
@@ -181,6 +244,7 @@ export default function PriceTicker({
       aria-keyshortcuts="ArrowLeft ArrowRight R"
       aria-describedby={kbHelpId}
       data-testid="price-ticker"
+      data-freshness={freshness}
       onKeyDown={handleKeyDown}
       className="theme-surface-muted rounded-lg border theme-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
     >
@@ -193,13 +257,51 @@ export default function PriceTicker({
         <h3 className="theme-text-primary text-xs font-semibold uppercase tracking-wider">
           Market Prices
         </h3>
-        <div
-          className={`w-2 h-2 rounded-full transition-colors duration-300 ${
-            isStale ? 'bg-yellow-400' : error ? 'bg-red-500' : 'bg-green-500'
-          }`}
-          aria-label={isStale ? 'Stale data — reconnecting' : error ? 'Data unavailable' : 'Live'}
-        />
+        <div className="flex items-center gap-1.5">
+          <span
+            data-testid="freshness-indicator"
+            className={`text-[10px] font-medium ${
+              freshness === 'fresh'
+                ? 'text-green-500 dark:text-green-400'
+                : freshness === 'stale'
+                  ? 'text-yellow-500 dark:text-yellow-400'
+                  : 'text-red-500 dark:text-red-400'
+            }`}
+          >
+            {freshness === 'fresh'
+              ? 'Fresh'
+              : freshness === 'stale'
+                ? 'Stale'
+                : 'Unavailable'}
+          </span>
+          <div
+            className={`w-2 h-2 rounded-full transition-colors duration-300 ${
+              freshness === 'fresh'
+                ? 'bg-green-500'
+                : freshness === 'stale'
+                  ? 'bg-yellow-400'
+                  : 'bg-red-500'
+            }`}
+            aria-label={
+              freshness === 'fresh'
+                ? 'Live'
+                : freshness === 'stale'
+                  ? 'Stale data — reconnecting'
+                  : 'Data unavailable'
+            }
+          />
+        </div>
       </div>
+
+      {lastUpdatedAt !== null && (
+        <p
+          data-testid="last-updated"
+          className="theme-text-secondary text-[10px] mb-2"
+        >
+          Updated {formatTimestamp(lastUpdatedAt)}
+          {ageMs !== null ? ` (${formatAge(ageMs)})` : ''}
+        </p>
+      )}
 
       <div className="space-y-2">
         {paginatedSymbols.map((symbol) => {
@@ -312,14 +414,18 @@ export default function PriceTicker({
         </div>
       )}
 
-      {isStale && (
-        <p className="text-yellow-500 dark:text-yellow-400 text-[10px] mt-2 text-center" aria-live="polite">
+      {freshness === 'stale' && (
+        <p
+          data-testid="stale-notice"
+          className="text-yellow-500 dark:text-yellow-400 text-[10px] mt-2 text-center"
+          aria-live="polite"
+        >
           Prices may be stale — retrying&hellip;
         </p>
       )}
-      {error && !isStale && Object.keys(prices).length > 0 && (
+      {freshness === 'fresh' && (
         <p className="theme-text-secondary text-[10px] mt-2 text-center opacity-60">
-          Last updated • Focus this panel and press R to refresh
+          Focus this panel and press R to refresh
         </p>
       )}
     </div>
