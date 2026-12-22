@@ -20,6 +20,14 @@ import {
   WatchWalletChanges,
 } from '@stellar/freighter-api';
 import { fetchXlmBalance } from '@/lib/stellarContract';
+import {
+  AssetCompatibilityResult,
+  AssetManifestEntry,
+  AssetSelection,
+  getAssetManifestForNetwork,
+  isAssetCompatibleWithNetwork,
+  normalizeAssetSelection,
+} from '@/lib/assetCompatibility';
 
 /** Canonical Stellar testnet passphrase — avoids importing the full SDK at module scope. */
 export const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
@@ -74,7 +82,6 @@ export interface MockStellarWalletState {
 
 export const MOCK_WALLET_DEFAULT_ADDRESS =
   'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
-=======
 
 async function getFreighterAccounts(): Promise<{
   accounts: string[];
@@ -114,6 +121,21 @@ export interface BalanceFreshnessInfo {
   refreshing: boolean;
 }
 
+export interface AssetCompatibilityState {
+  /** The asset currently selected by the user (may be incompatible). */
+  selectedAsset: AssetSelection | null;
+  /** Result of validating the selection against the active network manifest. */
+  compatibility: AssetCompatibilityResult | null;
+  /** True when a selection exists but is not available on the active network. */
+  isIncompatible: boolean;
+  /** Manifest entries available on the currently connected network. */
+  availableAssets: AssetManifestEntry[];
+  /** Recovery action: clears the incompatible selection. */
+  clearIncompatibleAsset: () => void;
+  /** Recovery action: re-validates the selection against the active network. */
+  revalidateSelectedAsset: () => AssetCompatibilityResult | null;
+}
+
 interface StellarWalletContextType {
   connection: StellarWalletConnection;
   accounts: WalletAccount[];
@@ -142,6 +164,12 @@ interface StellarWalletContextType {
   verifySession: () => Promise<boolean>;
   refreshXlmBalance: () => Promise<void>;
   contextVersion: number;
+  /** Network-aware asset compatibility state and recovery actions. */
+  assetCompatibility: AssetCompatibilityState;
+  /** Select an asset, validating it against the active network manifest. */
+  selectAsset: (asset: AssetSelection | null) => AssetCompatibilityResult | null;
+  /** Validate an asset against the active network manifest without selecting it. */
+  validateAsset: (asset: AssetSelection | null) => AssetCompatibilityResult | null;
 }
 
 const defaultConnection: StellarWalletConnection = {
@@ -183,6 +211,14 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
   const mockSignatureOutcomeRef = useRef<MockSignatureOutcome>('approve');
   const mockPendingTransactionRef = useRef(false);
   const mockAddressRef = useRef('');
+  const [selectedAsset, setSelectedAsset] = useState<AssetSelection | null>(
+    null,
+  );
+  const [assetCompatibility, setAssetCompatibility] =
+    useState<AssetCompatibilityResult | null>(null);
+  const [assetInvalidated, setAssetInvalidated] = useState(false);
+  const activeNetworkRef = useRef<string>('');
+  const activeAddressRef = useRef<string>('');
 
   useEffect(() => {
     const check = async () => {
@@ -667,6 +703,108 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     setSessionExpired(false);
   }, []);
 
+  const validateAsset = useCallback(
+    (asset: AssetSelection | null): AssetCompatibilityResult | null => {
+      if (!asset) return null;
+      const normalized = normalizeAssetSelection(asset);
+      const result = isAssetCompatibleWithNetwork(
+        normalized,
+        connection.network || connection.networkPassphrase,
+      );
+      return result;
+    },
+    [connection.network, connection.networkPassphrase],
+  );
+
+  const selectAsset = useCallback(
+    (asset: AssetSelection | null): AssetCompatibilityResult | null => {
+      if (!asset) {
+        setSelectedAsset(null);
+        setAssetCompatibility(null);
+        setAssetInvalidated(false);
+        return null;
+      }
+      const normalized = normalizeAssetSelection(asset);
+      const result = isAssetCompatibleWithNetwork(
+        normalized,
+        connection.network || connection.networkPassphrase,
+      );
+      setSelectedAsset(normalized);
+      setAssetCompatibility(result);
+      setAssetInvalidated(!result.compatible);
+      return result;
+    },
+    [connection.network, connection.networkPassphrase],
+  );
+
+  const clearIncompatibleAsset = useCallback(() => {
+    setSelectedAsset(null);
+    setAssetCompatibility(null);
+    setAssetInvalidated(false);
+  }, []);
+
+  const revalidateSelectedAsset = useCallback((): AssetCompatibilityResult | null => {
+    if (!selectedAsset) return null;
+    const result = isAssetCompatibleWithNetwork(
+      selectedAsset,
+      connection.network || connection.networkPassphrase,
+    );
+    setAssetCompatibility(result);
+    setAssetInvalidated(!result.compatible);
+    return result;
+  }, [selectedAsset, connection.network, connection.networkPassphrase]);
+
+  // Invalidate incompatible asset selections when the account or network changes.
+  useEffect(() => {
+    const networkKey = connection.network || connection.networkPassphrase;
+    const addressKey = connection.address;
+    const networkChanged =
+      activeNetworkRef.current !== '' && activeNetworkRef.current !== networkKey;
+    const accountChanged =
+      activeAddressRef.current !== '' && activeAddressRef.current !== addressKey;
+
+    activeNetworkRef.current = networkKey;
+    activeAddressRef.current = addressKey;
+
+    if (!selectedAsset) return;
+    if (!networkChanged && !accountChanged) return;
+
+    const result = isAssetCompatibleWithNetwork(selectedAsset, networkKey);
+    setAssetCompatibility(result);
+    if (!result.compatible) {
+      setAssetInvalidated(true);
+    }
+  }, [
+    connection.network,
+    connection.networkPassphrase,
+    connection.address,
+    selectedAsset,
+  ]);
+
+  const availableAssets = useMemo(
+    () => getAssetManifestForNetwork(connection.network || connection.networkPassphrase),
+    [connection.network, connection.networkPassphrase],
+  );
+
+  const assetCompatibilityState = useMemo<AssetCompatibilityState>(
+    () => ({
+      selectedAsset,
+      compatibility: assetCompatibility,
+      isIncompatible: Boolean(assetInvalidated || (assetCompatibility && !assetCompatibility.compatible)),
+      availableAssets,
+      clearIncompatibleAsset,
+      revalidateSelectedAsset,
+    }),
+    [
+      selectedAsset,
+      assetCompatibility,
+      assetInvalidated,
+      availableAssets,
+      clearIncompatibleAsset,
+      revalidateSelectedAsset,
+    ],
+  );
+
   const reconnect = useCallback(async () => {
     await connect();
   }, [connect]);
@@ -829,6 +967,9 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       isNetworkMismatch,
       refreshXlmBalance,
       balanceFreshness,
+      assetCompatibility: assetCompatibilityState,
+      selectAsset,
+      validateAsset,
     }),
     [
       connection,
@@ -856,6 +997,9 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       isNetworkMismatch,
       refreshXlmBalance,
       contextVersion,
+      assetCompatibilityState,
+      selectAsset,
+      validateAsset,
     ],
   );
 

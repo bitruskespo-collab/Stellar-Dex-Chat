@@ -7,10 +7,16 @@
  * a downloadable receipt for confirmed swaps only.
  */
 
+import { useEffect, useState } from 'react';
 import type { PriceSeries } from '@/lib/swap/priceHistory';
 import type { SwapActivityEntry } from '@/lib/swap/swapActivity';
 import { buildSwapReceipt, downloadSwapReceipt } from '@/lib/swap/swapReceipt';
 import type { ExecutionQualityReport } from '@/lib/swap/executionQuality';
+import {
+  getIssuerMetadata,
+  invalidateIssuerMetadata,
+  type IssuerMetadataEntry,
+} from '@/lib/assets/issuerMetadataCache';
 
 export type SwapActivityState =
   | { status: 'loading' }
@@ -24,6 +30,10 @@ interface AssetDetailPanelProps {
   network: string;
   /** Post-trade execution quality reports (#387), keyed by operation id. */
   executionReports?: Record<string, ExecutionQualityReport>;
+  /** Issuer of the asset being viewed; drives the trust label and cache key. */
+  issuer?: string;
+  /** Network the asset lives on; part of the deterministic cache key. */
+  networkKey?: string;
 }
 
 const CHART_WIDTH = 640;
@@ -54,8 +64,40 @@ function chartSegments(series: PriceSeries): string[] {
   return segments;
 }
 
-export default function AssetDetailPanel({ series, activity, network, executionReports }: AssetDetailPanelProps) {
+export default function AssetDetailPanel({
+  series,
+  activity,
+  network,
+  executionReports,
+  issuer,
+  networkKey,
+}: AssetDetailPanelProps) {
   const segments = chartSegments(series);
+  const [issuerMetadata, setIssuerMetadata] = useState<IssuerMetadataEntry | null>(null);
+
+  // Deterministic invalidation: whenever the issuer or network changes, drop
+  // the cached entry for the previous key so no stale trust label survives.
+  useEffect(() => {
+    if (!issuer) {
+      setIssuerMetadata(null);
+      return;
+    }
+    let cancelled = false;
+    const key = { issuer, network: networkKey ?? network };
+    setIssuerMetadata(null);
+    getIssuerMetadata(key)
+      .then((entry) => {
+        if (!cancelled) setIssuerMetadata(entry);
+      })
+      .catch(() => {
+        if (!cancelled) setIssuerMetadata(null);
+      });
+    return () => {
+      cancelled = true;
+      invalidateIssuerMetadata(key);
+    };
+  }, [issuer, networkKey, network]);
+
   return (
     <section aria-label={`${series.asset} detail`} className="space-y-6">
       <div>
@@ -68,6 +110,15 @@ export default function AssetDetailPanel({ series, activity, network, executionR
             ? ` · partial history (${series.gapCount} missing interval${series.gapCount === 1 ? '' : 's'} shown as gaps)`
             : ''}
         </p>
+        {issuerMetadata && (
+          <p className="text-sm text-gray-500" data-testid="issuer-metadata">
+            issuer: {issuerMetadata.source}
+            {issuerMetadata.stale ? ' · stale (refresh failed, showing last-known value)' : ''}
+            {issuerMetadata.expiresAt
+              ? ` · expires ${new Date(issuerMetadata.expiresAt).toISOString()}`
+              : ''}
+          </p>
+        )}
         {segments.length > 0 ? (
           <svg
             viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}

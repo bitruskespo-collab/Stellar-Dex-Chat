@@ -35,6 +35,11 @@ import { useDeepLink } from '@/hooks/useDeepLink';
 import { getQueuedReadRequestsCount } from '@/lib/networkQueue';
 import { stroopsToDisplay } from '@/lib/stellarContract';
 import { usePaystackWebhookStatus } from '@/hooks/usePaystackWebhookStatus';
+import {
+  getAssetManifest,
+  isAssetCompatible,
+  type AssetSelection,
+} from '@/lib/assetManifest';
 import { TransactionData } from '@/types';
 import ChatHistorySidebar from './ChatHistorySidebar';
 import ChatInput from './ChatInput';
@@ -113,6 +118,19 @@ function StellarChatInterfaceContent() {
   const [isReceiptDrawerOpen, setIsReceiptDrawerOpen] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showNetworkStatusModal, setShowNetworkStatusModal] = useState(false);
+
+  // ── Network-aware asset selection (issue #380) ──────────────────────────────
+  const activeNetwork = connection.network || EXPECTED_NETWORK;
+  const assetManifest = getAssetManifest(activeNetwork);
+  const [selectedAsset, setSelectedAsset] = useState<AssetSelection | null>(
+    null,
+  );
+  const [invalidatedAsset, setInvalidatedAsset] = useState<AssetSelection | null>(
+    null,
+  );
+  const assetSelectionValid =
+    selectedAsset === null || isAssetCompatible(selectedAsset, activeNetwork);
+  // ───────────────────────────────────────────────────────────────────────────
 
   // Watched wallet notifications (issue #1032)
   const { watchlist } = useWatchlist();
@@ -364,15 +382,30 @@ function StellarChatInterfaceContent() {
     }, 300);
   }, []);
 
+  // Invalidate an asset selection whenever the active network or account changes
+  // and it is no longer available on the network manifest (issue #380).
+  useEffect(() => {
+    if (selectedAsset && !isAssetCompatible(selectedAsset, activeNetwork)) {
+      setInvalidatedAsset(selectedAsset);
+      setSelectedAsset(null);
+      setShowModal(false);
+    }
+  }, [selectedAsset, activeNetwork, connection.address]);
+
   // When the AI decides a transaction is ready, open the modal
   const handleTransactionReady = useCallback(
     (data: TransactionData) => {
       if (isNetworkMismatch) return;
+      if (selectedAsset && !isAssetCompatible(selectedAsset, activeNetwork)) {
+        setInvalidatedAsset(selectedAsset);
+        setSelectedAsset(null);
+        return;
+      }
       if (data.amountIn) setDefaultAmount(data.amountIn);
       setIsAdminMode(false);
       setShowModal(true);
     },
-    [isNetworkMismatch],
+    [isNetworkMismatch, selectedAsset, activeNetwork],
   );
 
   // After a successful deposit, close the deposit modal and open bank details
@@ -399,6 +432,11 @@ function StellarChatInterfaceContent() {
           break;
         case 'confirm_fiat':
           if (isNetworkMismatch) break;
+          if (selectedAsset && !isAssetCompatible(selectedAsset, activeNetwork)) {
+            setInvalidatedAsset(selectedAsset);
+            setSelectedAsset(null);
+            break;
+          }
           setIsAdminMode(false);
           setShowModal(true);
           break;
@@ -425,7 +463,7 @@ function StellarChatInterfaceContent() {
           break;
       }
     },
-    [connect, isNetworkMismatch, sendMessage],
+    [connect, isNetworkMismatch, sendMessage, selectedAsset, activeNetwork],
   );
 
   /**
@@ -880,6 +918,46 @@ function StellarChatInterfaceContent() {
             </div>
           )}
 
+          {/* Asset compatibility recovery banner (issue #380) */}
+          {invalidatedAsset && (
+            <div
+              role="alert"
+              className={`flex-shrink-0 flex items-center justify-between gap-3 px-4 py-2 text-xs border-b ${
+                isDarkMode
+                  ? 'bg-amber-900/40 border-amber-800 text-amber-200'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {invalidatedAsset.code} is not available on {activeNetwork}. Reselect an
+                asset or switch to a supported network.
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvalidatedAsset(null);
+                    setSelectedAsset(null);
+                  }}
+                  className="px-2 py-1 rounded border border-current font-medium hover:bg-white/20 transition-colors"
+                >
+                  Reselect asset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvalidatedAsset(null);
+                    setShowNetworkStatusModal(true);
+                  }}
+                  className="px-2 py-1 rounded border border-current font-medium hover:bg-white/20 transition-colors"
+                >
+                  Switch network
+                </button>
+              </span>
+            </div>
+          )}
+
           {/* Bridge Stats Bar */}
           {connection.isConnected && (
             <div
@@ -1035,7 +1113,7 @@ function StellarChatInterfaceContent() {
 
         {/* Deposit / Withdraw Modal */}
         <StellarFiatModalWrapper
-          isOpen={showModal}
+          isOpen={showModal && assetSelectionValid}
           onClose={() => {
             setShowModal(false);
             setDefaultAmount('');
@@ -1046,6 +1124,17 @@ function StellarChatInterfaceContent() {
           fiatCurrency={fiatCurrency}
           onDepositSuccess={handleDepositSuccess}
           messages={messages}
+          selectedAsset={selectedAsset}
+          availableAssets={assetManifest.assets}
+          onSelectAsset={(asset) => {
+            if (!isAssetCompatible(asset, activeNetwork)) {
+              setInvalidatedAsset(asset);
+              setSelectedAsset(null);
+              return;
+            }
+            setSelectedAsset(asset);
+            setInvalidatedAsset(null);
+          }}
         />
 
         {/* Bank details & fiat payout modal */}

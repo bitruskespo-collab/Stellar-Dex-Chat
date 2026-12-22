@@ -11,6 +11,26 @@ import { motion } from 'framer-motion';
 import { useUserPreferences } from '@/contexts/UserPreferencesContext';
 import { useOptionalTranslation } from '@/contexts/TranslationContext';
 import SkeletonTransactionAmount from '@/components/ui/skeleton/SkeletonTransactionAmount';
+import {
+  DEFAULT_SWAP_LIQUIDITY_WARNING_CONFIG,
+  evaluateSwapLiquidityWarnings,
+  type SwapLiquidityWarningConfig,
+  type SwapLiquidityWarningInput,
+} from '@/lib/swapLiquidityWarnings';
+
+export interface TransactionAmountDisplayProps extends TransactionAmountProps {
+  /**
+   * Liquidity / price-impact inputs for the swap review. When omitted, no
+   * liquidity warnings are rendered and the component behaves exactly as before.
+   */
+  liquidity?: SwapLiquidityWarningInput | null;
+  /**
+   * Explicit warning thresholds. Defaults to
+   * `DEFAULT_SWAP_LIQUIDITY_WARNING_CONFIG`; pass a partial override to tune
+   * thresholds per deployment without touching component code.
+   */
+  liquidityWarningConfig?: Partial<SwapLiquidityWarningConfig>;
+}
 
 /**
  * Component to display transaction amounts with live currency conversion.
@@ -24,8 +44,9 @@ import SkeletonTransactionAmount from '@/components/ui/skeleton/SkeletonTransact
  * Optimistic UI (issue #839): while a new conversion is loading, show an
  * estimated fiat value using the last known exchange rate until the fetch settles.
  */
-export function TransactionAmountDisplay(props: TransactionAmountProps) {
-  const result = transactionAmountSchema.safeParse(props);
+export function TransactionAmountDisplay(props: TransactionAmountDisplayProps) {
+  const { liquidity, liquidityWarningConfig, ...amountProps } = props;
+  const result = transactionAmountSchema.safeParse(amountProps);
   const { fiatCurrency } = useUserPreferences();
   const reducedMotion = useReducedMotion();
   const { t, formatNumber } = useOptionalTranslation();
@@ -114,6 +135,29 @@ export function TransactionAmountDisplay(props: TransactionAmountProps) {
   const renderedText = optimisticDisplayText ?? formattedHookText;
   const isOptimistic = optimisticDisplayText != null;
 
+  const warningConfig = useMemo<SwapLiquidityWarningConfig>(
+    () => ({
+      ...DEFAULT_SWAP_LIQUIDITY_WARNING_CONFIG,
+      ...liquidityWarningConfig,
+    }),
+    [liquidityWarningConfig],
+  );
+
+  const liquidityWarnings = useMemo(
+    () => (liquidity ? evaluateSwapLiquidityWarnings(liquidity, warningConfig) : []),
+    [liquidity, warningConfig],
+  );
+
+  const quoteTimestampLabel = useMemo(() => {
+    if (!liquidity?.quoteTimestamp) return null;
+    const date =
+      liquidity.quoteTimestamp instanceof Date
+        ? liquidity.quoteTimestamp
+        : new Date(liquidity.quoteTimestamp);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toISOString();
+  }, [liquidity?.quoteTimestamp]);
+
   // Auto-scroll: keep the latest amount visible whenever displayText updates.
   const containerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -192,6 +236,33 @@ export function TransactionAmountDisplay(props: TransactionAmountProps) {
             currency: storedFiatCurrency,
           })}
         </motion.span>
+      )}
+      {liquidityWarnings.length > 0 && (
+        <div
+          className="flex flex-col gap-1"
+          role="alert"
+          data-testid="swap-liquidity-warnings"
+        >
+          {liquidityWarnings.map((warning) => (
+            <span
+              key={warning.code}
+              className="theme-soft-danger inline-flex items-center rounded-md border px-2 py-1 text-xs"
+              data-testid={`swap-liquidity-warning-${warning.code}`}
+              data-threshold={warning.threshold}
+              data-measured={warning.measured}
+            >
+              {warning.message}
+            </span>
+          ))}
+          {quoteTimestampLabel && (
+            <span
+              className="text-xs theme-text-muted amount-ltr"
+              data-testid="swap-liquidity-quote-timestamp"
+            >
+              {t('swap.review.quote_timestamp', { timestamp: quoteTimestampLabel })}
+            </span>
+          )}
+        </div>
       )}
     </motion.div>
   );
