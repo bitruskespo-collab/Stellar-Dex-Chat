@@ -42,6 +42,22 @@ Provider bank catalogs are normalized into one stable schema before being shown 
 - Users see a single consistent bank list per corridor with canonical codes and display names, regardless of which provider supplied the catalog.
 - Stale or malformed provider entries are omitted rather than shown as broken options.
 
+## Payout quote snapshot binding (#394)
+
+Every payout quote records the destination market and payout method used to calculate it. Transfer initiation validates the submitted beneficiary against that snapshot before any payout is created.
+
+### Operator configuration
+
+- Quote snapshots persist `destinationMarket` and `payoutMethod` alongside the quoted amounts and fees; these fields are immutable once the quote is issued.
+- Transfer initiation rejects requests where the submitted beneficiary's destination market or payout method differs from the quote snapshot, returning a validation error instead of creating a payout.
+- Quote snapshots carry an expiry; transfer initiation rejects expired snapshots and requires the user to request a fresh quote.
+- Corridor-specific success and failure cases, including beneficiary mutation after quote creation and expired snapshots, are covered by integration tests.
+
+### User-visible behavior
+
+- If the beneficiary's destination or payout method changes after a quote is created, the user is prompted to request a new quote rather than proceeding with a mismatched payout.
+- Expired quotes cannot be used to initiate a transfer; the user is asked to refresh the quote.
+
 ## Cross-service load and capacity limits (#534)
 
 This document defines the capacity model, budgets, load-test profiles, and operator indicators for each critical service boundary. Limits are configured and tested rather than inferred.
