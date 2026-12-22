@@ -1080,6 +1080,10 @@ Repo Avatar
 - #525 Design a single end-to-end transaction lifecycle state machine
 - #526 Add differential and adversarial property coverage for FiatBri
 - #527 Harden Soroban event projection for reorgs and out-of-order le
+- #392 Show beneficiary verification outcomes with actionable guidanc
+- #393 Normalize provider bank-directory results by corridor
+- #394 Bind destination market to the payout quote snapshot
+- #395 Enforce corridor-specific payout amount bounds
 
 ### Changed
 
@@ -1477,6 +1481,7 @@ Repo Avatar
 - **changelog:** Update changelog [skip ci]
 - **deps:** Bump react-window and @types/react-window
 - **deps:** Bump @google/generative-ai
+- **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
 
 ### Deprecated
