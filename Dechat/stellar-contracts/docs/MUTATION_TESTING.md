@@ -49,6 +49,20 @@ Each test first exercises the normal path where practical, then asserts the
 failure path. This prevents a broad mutant that simply breaks everything from
 being counted as a meaningful kill.
 
+## Differential and adversarial property coverage
+
+Beyond single-guard mutants, the property layer searches multi-operation
+sequences for invariant violations and compares the contract against a
+reference state model. The catalog of invariants, the model definition, and
+the shrinking/regression workflow live in
+[`INVARIANT_TESTING.md`](./INVARIANT_TESTING.md).
+
+Mutation checks for the critical authorization and state-transition guards
+listed above are the primary signal that the property suite is not vacuous:
+if a mutant survives, the corresponding invariant is not actually enforced by
+the generated sequences and must be added to the catalog before the mutant is
+considered covered.
+
 ## Running locally
 
 From `Dechat/stellar-contracts`:
