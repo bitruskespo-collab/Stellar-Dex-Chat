@@ -1,5 +1,5 @@
 import {
-  isInQuietHours,
+  shouldSuppressForQuietHours,
   validateNotificationPreferences,
   type NotificationPreferences,
 } from './preferences';
@@ -77,6 +77,11 @@ export interface BuildPayoutDigestOptions {
   windowDays?: number;
   /** Relative, authenticated route. Absolute URLs are rejected. */
   detailsPath?: string;
+  /**
+   * When true, the digest is treated as urgent security communication and
+   * bypasses quiet hours. Defaults to false.
+   */
+  urgentSecurity?: boolean;
 }
 
 export function buildPayoutDigest(
@@ -118,7 +123,13 @@ export function buildPayoutDigest(
   if (validateNotificationPreferences(prefs).length > 0) {
     return suppressed('invalid_preferences');
   }
-  if (isInQuietHours(prefs.quietHours, now)) return suppressed('quiet_hours');
+  if (
+    shouldSuppressForQuietHours(prefs.quietHours, now, {
+      urgentSecurity: options.urgentSecurity,
+    })
+  ) {
+    return suppressed('quiet_hours');
+  }
 
   let completedCount = 0;
   let unresolvedCount = 0;

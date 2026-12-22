@@ -2,6 +2,7 @@ import 'server-only';
 import {
   buildNotificationPayload,
   MANDATORY_CATEGORIES,
+  type BuildNotificationPayloadOptions,
   type NotificationSourceEvent,
   type PrivacyDecision,
 } from './payload';
@@ -34,6 +35,9 @@ export interface SendNotificationInput {
   event: NotificationSourceEvent;
   idempotencyKey: string;
   privacyDecision?: PrivacyDecision;
+  /** BCP-47 locale; invalid/unsupported locales fall back safely. */
+  locale?: BuildNotificationPayloadOptions['locale'];
+  fallbackLocale?: BuildNotificationPayloadOptions['fallbackLocale'];
 }
 
 export class EmailNotificationService {
@@ -57,7 +61,10 @@ export class EmailNotificationService {
     }
 
     // #452: minimized payload; sensitive fields stay in the app.
-    const payload = buildNotificationPayload(event, input.privacyDecision);
+    const payload = buildNotificationPayload(event, input.privacyDecision, {
+      locale: input.locale,
+      fallbackLocale: input.fallbackLocale,
+    });
     const headers = this.deps.unsubscribe.headersFor(
       input.accountId,
       event.category,

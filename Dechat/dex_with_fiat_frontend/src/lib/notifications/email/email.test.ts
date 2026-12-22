@@ -31,6 +31,8 @@ describe('#452 minimized payloads', () => {
     expect(serialized).not.toContain('prov_ref_secret_123');
     expect(payload.disclosed).toBeUndefined();
     expect(payload.body).toContain('Sign in to the app');
+    expect(payload.eventCode).toBe('payout_status');
+    expect(payload.locale).toBe('en');
   });
 
   it('discloses only fields approved by a documented privacy decision', () => {
@@ -49,9 +51,11 @@ describe('#452 minimized payloads', () => {
       assertPayloadMinimized(
         {
           category: 'payout_status',
+          eventCode: 'payout_status',
           subject: 'x',
           body: 'paid 0123456789',
           actionPath: '/payouts',
+          locale: 'en',
         },
         sensitiveEvent,
       ),
@@ -247,6 +251,81 @@ describe('#455 one-click unsubscribe', () => {
       /^<https:\/\/app\.example\/api\/notifications\/unsubscribe\?token=.+>$/,
     );
     expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+  });
+});
+
+describe('#451 localized templates', () => {
+  it('renders localized copy with stable event codes and localized dates/amounts', () => {
+    const event: NotificationSourceEvent = {
+      category: 'payout_status',
+      eventCode: 'payout.status.completed',
+      statusLabel: 'completed',
+      actionPath: '/payouts/abc123',
+      occurredAt: '2026-12-17T15:30:00Z',
+      amount: 'USD 1250.5',
+      bankAccountId: '0123456789',
+      providerReference: 'prov_ref_secret_123',
+    };
+    const decision = {
+      reference: 'ADR-privacy-7',
+      approvedFields: ['amount'] as const,
+      approvedBy: 'privacy-owner',
+      approvedAt: '2026-12-17T00:00:00Z',
+    };
+    const fr = buildNotificationPayload(event, decision, { locale: 'fr-FR' });
+    expect(fr.eventCode).toBe('payout.status.completed');
+    expect(fr.locale).toBe('fr');
+    expect(fr.subject).toBe('Mise a jour de votre paiement');
+    expect(fr.body).toContain("Il y a une mise a jour pour vous : completed.");
+    expect(fr.body).toContain('Heure:');
+    expect(fr.disclosed?.amount).toContain('USD');
+    expect(fr.disclosed?.amount).not.toBe('USD 1250.5');
+    expect(JSON.stringify(fr)).not.toContain('0123456789');
+    expect(JSON.stringify(fr)).not.toContain('prov_ref_secret_123');
+    expect(JSON.stringify(fr)).toContain('/payouts/abc123'); // identifier/path preserved
+  });
+
+  it('falls back safely for unsupported locales and never localizes transaction identifiers', () => {
+    const event: NotificationSourceEvent = {
+      category: 'security_alert',
+      eventCode: 'security.alert.tx_9f8e7d',
+      statusLabel: 'action required',
+      actionPath: '/settings/security',
+      occurredAt: 'not-a-date',
+      providerReference: 'prov_ref_secret_123',
+    };
+    const payload = buildNotificationPayload(event, undefined, { locale: 'xx-ZZ' });
+    expect(payload.locale).toBe('en');
+    expect(payload.eventCode).toBe('security.alert.tx_9f8e7d');
+    expect(payload.subject).toBe('Security alert for your account');
+    expect(payload.body).toContain('Security notice: action required.');
+    expect(payload.body).not.toContain('Time:');
+    expect(JSON.stringify(payload)).not.toContain('prov_ref_secret_123');
+  });
+
+  it('keeps snapshots stable for supported locales', () => {
+    const event: NotificationSourceEvent = {
+      category: 'payout_receipt',
+      eventCode: 'payout.receipt.ready',
+      statusLabel: 'ready',
+      actionPath: '/payouts/receipt/42',
+      occurredAt: '2026-01-02T03:04:05Z',
+      amount: 'EUR 99.99',
+    };
+    const decision = {
+      reference: 'ADR-privacy-7',
+      approvedFields: ['amount'] as const,
+      approvedBy: 'privacy-owner',
+      approvedAt: '2026-12-17T00:00:00Z',
+    };
+    const locales = ['en', 'fr', 'es', 'pt', 'de'] as const;
+    const rendered = Object.fromEntries(
+      locales.map((locale) => [
+        locale,
+        buildNotificationPayload(event, decision, { locale }),
+      ]),
+    );
+    expect(rendered).toMatchSnapshot();
   });
 });
 

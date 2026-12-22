@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import {
+  isValidTimeZone,
   validateNotificationPreferences,
   type DigestFrequency,
   type NotificationChannel,
@@ -39,6 +40,31 @@ export interface NotificationPreferencesProps {
  * status changes are announced through live regions. Push status (#459)
  * is shown exactly as derived - never as enabled unless subscribed.
  */
+function getLocalTimeZone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return isValidTimeZone(tz) ? tz : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const COMMON_TIME_ZONES = [
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Sao_Paulo',
+  'Europe/London',
+  'Europe/Paris',
+  'Africa/Lagos',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+];
+
 export default function NotificationPreferences({
   value,
   onChange,
@@ -50,6 +76,14 @@ export default function NotificationPreferences({
   const errors = validateNotificationPreferences(value);
   const quietError = errors.find((error) => error.startsWith('Quiet hours'));
   const digestError = errors.find((error) => error.startsWith('Enable email'));
+  const localTimeZone = getLocalTimeZone();
+  const timeZoneOptions = Array.from(
+    new Set([
+      ...COMMON_TIME_ZONES,
+      ...(localTimeZone ? [localTimeZone] : []),
+      ...(value.quietHours.timeZone ? [value.quietHours.timeZone] : []),
+    ]),
+  );
 
   const update = (
     next: NotificationPreferencesValue,
@@ -188,6 +222,8 @@ export default function NotificationPreferences({
         </div>
         <p id={`${uid}-quiet-help`}>
           Digests and non-urgent notifications are held during quiet hours.
+          Urgent security notices bypass quiet hours. Times are evaluated in
+          the selected time zone (including daylight-saving transitions).
         </p>
         <div>
           <label htmlFor={`${uid}-quiet-start`}>Quiet hours start</label>
@@ -231,6 +267,39 @@ export default function NotificationPreferences({
               )
             }
           />
+        </div>
+        <div>
+          <label htmlFor={`${uid}-quiet-timezone`}>Quiet hours time zone</label>
+          <select
+            id={`${uid}-quiet-timezone`}
+            value={value.quietHours.timeZone ?? ''}
+            disabled={!value.quietHours.enabled}
+            aria-invalid={quietError ? true : undefined}
+            aria-describedby={quietError ? `${uid}-quiet-error` : undefined}
+            onChange={(event) =>
+              update(
+                {
+                  ...value,
+                  quietHours: {
+                    ...value.quietHours,
+                    timeZone: event.target.value || undefined,
+                  },
+                },
+                event.target.value
+                  ? `Quiet hours time zone set to ${event.target.value}.`
+                  : 'Quiet hours time zone set to device local time.',
+              )
+            }
+          >
+            <option value="">
+              Device local time{localTimeZone ? ` (${localTimeZone})` : ''}
+            </option>
+            {timeZoneOptions.map((tz) => (
+              <option key={tz} value={tz}>
+                {tz}
+              </option>
+            ))}
+          </select>
         </div>
         {quietError ? (
           <p id={`${uid}-quiet-error`} role="alert">

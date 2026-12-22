@@ -15,6 +15,12 @@ export interface QuietHours {
   start: string;
   /** Local time, 24-hour "HH:MM". May be earlier than start (overnight). */
   end: string;
+  /**
+   * IANA time zone name (e.g. "America/New_York") used to evaluate quiet
+   * hours. When missing or invalid, evaluation falls back to the runtime's
+   * local time zone so behavior remains deterministic for the current device.
+   */
+  timeZone?: string;
 }
 
 export interface NotificationPreferences {
@@ -49,6 +55,38 @@ function toMinutes(value: string): number {
   return hours * 60 + minutes;
 }
 
+export function isValidTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || value.trim().length === 0) return false;
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: value }).format(new Date(0));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getMinutesInTimeZone(at: Date, timeZone?: string): number {
+  if (isValidTimeZone(timeZone)) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        hourCycle: 'h23',
+      }).formatToParts(at);
+      const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? NaN);
+      const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? NaN);
+      if (Number.isFinite(hour) && Number.isFinite(minute)) {
+        return hour * 60 + minute;
+      }
+    } catch {
+      // fall through to local time
+    }
+  }
+  return at.getHours() * 60 + at.getMinutes();
+}
+
 /**
  * Validate preferences. Returns human-readable errors suitable for
  * announcing in the UI; an empty array means the value is usable.
@@ -71,6 +109,12 @@ export function validateNotificationPreferences(
     ) {
       errors.push('Quiet hours start and end must be different times.');
     }
+    if (
+      prefs.quietHours.timeZone !== undefined &&
+      !isValidTimeZone(prefs.quietHours.timeZone)
+    ) {
+      errors.push('Quiet hours time zone must be a valid IANA time zone.');
+    }
   }
   if (
     prefs.digestFrequency !== 'off' &&
@@ -84,20 +128,78 @@ export function validateNotificationPreferences(
   return errors;
 }
 
-/** True when `at` (local time) falls inside the quiet-hours window. */
-export function isInQuietHours(quietHours: QuietHours, at: Date): boolean {
-  if (!quietHours.enabled) return false;
-  if (!isValidTimeOfDay(quietHours.start) || !isValidTimeOfDay(quietHours.end)) {
-    return false;
+export type QuietHoursDecisionReason =
+  | 'disabled'
+  | 'invalid_time'
+  | 'in_window'
+  | 'outside_window';
+
+export interface QuietHoursDecision {
+  inQuietHours: boolean;
+  reason: QuietHoursDecisionReason;
+  /** Resolved IANA time zone when valid; otherwise undefined (local fallback). */
+  timeZone?: string;
+  localMinutes: number;
+}
+
+export function evaluateQuietHours(
+  quietHours: QuietHours,
+  at: Date,
+): QuietHoursDecision {
+  const timeZone = isValidTimeZone(quietHours.timeZone)
+    ? quietHours.timeZone
+    : undefined;
+  const localMinutes = getMinutesInTimeZone(at, timeZone);
+  if (!quietHours.enabled) {
+    return { inQuietHours: false, reason: 'disabled', timeZone, localMinutes };
   }
-  const now = at.getHours() * 60 + at.getMinutes();
+  if (!isValidTimeOfDay(quietHours.start) || !isValidTimeOfDay(quietHours.end)) {
+    return {
+      inQuietHours: false,
+      reason: 'invalid_time',
+      timeZone,
+      localMinutes,
+    };
+  }
   const start = toMinutes(quietHours.start);
   const end = toMinutes(quietHours.end);
-  if (start === end) return false;
+  if (start === end) {
+    return {
+      inQuietHours: false,
+      reason: 'invalid_time',
+      timeZone,
+      localMinutes,
+    };
+  }
   // Overnight window, e.g. 22:00-07:00.
-  return start < end
-    ? now >= start && now < end
-    : now >= start || now < end;
+  const inWindow =
+    start < end
+      ? localMinutes >= start && localMinutes < end
+      : localMinutes >= start || localMinutes < end;
+  return {
+    inQuietHours: inWindow,
+    reason: inWindow ? 'in_window' : 'outside_window',
+    timeZone,
+    localMinutes,
+  };
+}
+
+/** True when `at` falls inside the quiet-hours window for the selected time zone. */
+export function isInQuietHours(quietHours: QuietHours, at: Date): boolean {
+  return evaluateQuietHours(quietHours, at).inQuietHours;
+}
+
+/**
+ * Urgent security notices bypass quiet hours. All other notifications respect
+ * the user's quiet-hours window.
+ */
+export function shouldSuppressForQuietHours(
+  quietHours: QuietHours,
+  at: Date,
+  options: { urgentSecurity?: boolean } = {},
+): boolean {
+  if (options.urgentSecurity) return false;
+  return isInQuietHours(quietHours, at);
 }
 
 /** Parse persisted preferences, falling back to defaults field by field. */
@@ -108,6 +210,9 @@ export function parseNotificationPreferences(
   try {
     const parsed = JSON.parse(raw) as Partial<NotificationPreferences>;
     const frequencies: DigestFrequency[] = ['off', 'daily', 'weekly', 'monthly'];
+    const timeZone = isValidTimeZone(parsed.quietHours?.timeZone)
+      ? parsed.quietHours?.timeZone
+      : undefined;
     return {
       channels: {
         in_app: parsed.channels?.in_app ?? true,
@@ -125,6 +230,7 @@ export function parseNotificationPreferences(
         end: isValidTimeOfDay(parsed.quietHours?.end ?? '')
           ? (parsed.quietHours as QuietHours).end
           : DEFAULT_NOTIFICATION_PREFERENCES.quietHours.end,
+        ...(timeZone ? { timeZone } : {}),
       },
       unsubscribed: parsed.unsubscribed ?? false,
     };

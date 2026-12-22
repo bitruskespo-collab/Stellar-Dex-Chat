@@ -1,0 +1,61 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`#451 localized templates > keeps snapshots stable for supported locales 1`] = `
+{
+  "de": {
+    "actionPath": "/payouts/receipt/42",
+    "body": "Es gibt ein Update fuer dich: ready. Zeit: 02.01.2026, 03:04. Melde dich in der App an, um die Details sicher anzusehen.",
+    "category": "payout_receipt",
+    "disclosed": {
+      "amount": "99,99 EUR",
+    },
+    "eventCode": "payout.receipt.ready",
+    "locale": "de",
+    "subject": "Dein Auszahlungsbeleg ist bereit",
+  },
+  "en": {
+    "actionPath": "/payouts/receipt/42",
+    "body": "There is an update for you: ready. Time: Jan 2, 2026, 3:04 AM. Sign in to the app to view the details securely.",
+    "category": "payout_receipt",
+    "disclosed": {
+      "amount": "EUR 99.99",
+    },
+    "eventCode": "payout.receipt.ready",
+    "locale": "en",
+    "subject": "Your payout receipt is ready",
+  },
+  "es": {
+    "actionPath": "/payouts/receipt/42",
+    "body": "Hay una actualizacion para ti: ready. Hora: 2 ene 2026, 3:04. Inicia sesion en la aplicacion para ver los detalles de forma segura.",
+    "category": "payout_receipt",
+    "disclosed": {
+      "amount": "99,99 EUR",
+    },
+    "eventCode": "payout.receipt.ready",
+    "locale": "es",
+    "subject": "Tu recibo de pago esta listo",
+  },
+  "fr": {
+    "actionPath": "/payouts/receipt/42",
+    "body": "Il y a une mise a jour pour vous : ready. Heure: 2 janv. 2026, 03:04. Connectez-vous a l'application pour voir les details en toute securite.",
+    "category": "payout_receipt",
+    "disclosed": {
+      "amount": "99,99 EUR",
+    },
+    "eventCode": "payout.receipt.ready",
+    "locale": "fr",
+    "subject": "Votre recu de paiement est pret",
+  },
+  "pt": {
+    "actionPath": "/payouts/receipt/42",
+    "body": "Ha uma atualizacao para voce: ready. Hora: 2 de jan. de 2026, 03:04. Entre no aplicativo para ver os detalhes com seguranca.",
+    "category": "payout_receipt",
+    "disclosed": {
+      "amount": "EUR 99,99",
+    },
+    "eventCode": "payout.receipt.ready",
+    "locale": "pt",
+    "subject": "Seu recibo de pagamento esta pronto",
+  },
+}
+`;
