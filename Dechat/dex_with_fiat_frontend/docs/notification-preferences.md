@@ -14,3 +14,11 @@
 - Stable event codes (`eventCode`) are preserved as machine identifiers and are never localized.
 - Dates/times and approved disclosed amounts are formatted with locale-aware `Intl` formatting; transaction/provider/bank identifiers are never localized and remain excluded unless explicitly approved by a documented privacy decision.
 - Payloads remain privacy-minimized: no amount/bank/provider reference is included by default, and deep links must be relative in-app paths.
+
+## Stablecoin price-deviation notices (#383)
+
+- A contextual notice is surfaced when a supported stable asset deviates from its configured reference price (e.g. `1.00` for USD-pegged assets).
+- The notice is only shown when the price source is **fresh** (within the configured max age) and **validated** (well-formed, positive, and from an accepted source). Stale, missing, or failed price sources suppress the notice rather than showing a misleading deviation.
+- The notice includes the observed deviation (absolute and/or percentage from the reference price) and the timestamp of the price observation used.
+- Clearing uses hysteresis: the notice is raised once the deviation crosses the configured trigger threshold and is only cleared after the deviation recovers below a lower recovery threshold (or returns within tolerance), preventing flapping around the boundary.
+- Source failures and hysteresis transitions are covered by focused automated tests.

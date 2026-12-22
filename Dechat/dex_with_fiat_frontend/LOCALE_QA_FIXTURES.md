@@ -92,3 +92,66 @@ pnpm exec playwright test --project=amount-property
   via a `data-testid`, matching `test-bank-details/page.tsx`.
 - Playwright spec under the pre-configured `amount-property` project
   (`testDir: ./tests/property`, `testMatch: /amount.*\.(spec|test)\.ts$/`).
+
+## Locale runtime and release governance (issue #536)
+
+This section documents the runtime locale architecture and release governance
+that the fixtures above feed into. It is the single reference for how locale
+loading, fallback, formatting, RTL, and notification templates are governed.
+
+### Runtime locale sources (inventory)
+
+| Source | Role |
+| :----- | :--- |
+| `src/locales/` | Frontend message catalogs (per-locale JSON) and the supported-locale metadata. |
+| `fixtures/locales/financial_edge_cases.json` | Synthetic financial edge-case fixtures (this document). |
+| Notification templates | Operational message templates; locale identifiers must match the frontend catalog identifiers. |
+
+Duplicate locale identifiers or divergent metadata between these sources are
+release-blocking; the supported-locale metadata is single-sourced and consumed
+by both the frontend runtime and notification template validation.
+
+### Typed message keys and fallback policy
+
+- Message keys are typed; `t(key, params)` accepts only declared keys.
+- **Fallback order for a missing key:** requested locale → base language
+  (e.g. `pt-BR` → `pt`) → `en` (the canonical default).
+- If a key is missing in every fallback locale, the key itself is returned and
+the miss is reported (never an empty string or `undefined`).
+- The fallback chain is covered by unit tests; a missing key must follow the
+documented order and be observable.
+
+### Formatting conventions
+
+- **Numbers and currency:** use the locale's decimal/grouping separators and
+  currency exponent (see `fiatPrecisionCases`). Currency-symbol ambiguity is
+  resolved via `classifyCurrencySymbol` before display.
+- **Dates and times:** format with the locale's conventions and render in the
+  user's time zone; canonical timestamps remain UTC.
+- **Pluralization:** use CLDR plural categories for the locale.
+
+### RTL and text-expansion layout checks
+
+- RTL locales set `dir="rtl"` on the document root; layout checks assert no
+  horizontal overflow and correct mirroring.
+- Text-expansion checks use the `longTranslatedStrings` and `narrowLayouts`
+  fixtures to assert translated strings render in full without clipping.
+
+### Release governance and CI
+
+- CI rejects invalid or incomplete release-blocking locales: every
+  release-blocking locale must have complete message catalogs and valid
+  metadata.
+- Stale-key validation fails CI when a catalog contains keys no longer present
+  in the canonical (`en`) catalog.
+- Notification template validation asserts template locale identifiers are
+  compatible with the frontend supported-locale metadata.
+- Critical transaction flows must pass the locale, RTL, and text-expansion
+  fixtures before release.
+
+### Test plan
+
+- Unit tests for fallback resolution and number/currency/date formatting.
+- Playwright locale and RTL fixtures (including text-expansion checks).
+- Notification template validation against the shared locale metadata.
+- CI completeness and stale-key checks for release-blocking locales.
