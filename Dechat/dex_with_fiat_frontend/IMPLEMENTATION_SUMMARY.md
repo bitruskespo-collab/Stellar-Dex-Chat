@@ -1,27 +1,30 @@
 # Implementation Summary
 
-## #399 — Support user-managed beneficiary nicknames
+## #393 Normalize provider bank-directory results by corridor
 
-### Behavior
-- Users can assign a **private nickname** to a verified beneficiary. The nickname is stored locally alongside the beneficiary record and is never sent to the provider or used to mutate provider-held identity data (legal name, account number, bank, etc.).
-- Nicknames are **visually and structurally distinguished** from provider-verified fields: they are rendered in a separate, clearly labeled "Nickname (private)" section with a user-editable affordance, while verified fields remain read-only and marked as provider-verified.
-- Nickname length is **bounded** (trimmed, max 40 characters, empty input clears the nickname). Validation errors are surfaced inline.
-- Nicknames are persisted through the **existing privacy controls** used for other user-managed beneficiary metadata (same local storage scope and encryption/redaction path), so they inherit the current privacy guarantees.
+### Goal
+Map provider bank catalogs into one stable schema while preserving destination-market identifiers.
 
-### Scope and data model
-- Added an optional `nickname?: string` field to the beneficiary type. Provider-sourced fields are untouched; the nickname lives only in user-managed metadata.
-- Edits and deletion are supported: editing updates the stored nickname, and clearing/deleting removes it without affecting the verified beneficiary record.
-- Nicknames are scoped to the **wallet/account** context: switching wallet or account shows only nicknames belonging to that scope, and a nickname created in one scope is not visible in another.
+### Normalized schema
+Each provider bank-directory entry is normalized to a single stable shape:
 
-### Tests
-- Focused automated coverage added for:
-  - Corridor-specific success cases: assigning, editing, and deleting a nickname for a verified beneficiary in a supported corridor.
-  - Failure cases: over-length nicknames rejected, empty/whitespace-only input clears rather than persists, and attempts to apply a nickname to an unverified beneficiary are rejected.
-  - Wallet/account scope changes: nicknames do not leak across scopes and are correctly restored when returning to the original scope.
+- `code` — canonical bank code (trimmed, uppercased, provider-specific aliases resolved)
+- `displayName` — user-visible bank name (trimmed, whitespace collapsed)
+- `market` — destination-market identifier preserved from the provider payload (e.g. corridor country/currency)
+- `sourceFreshness` — timestamp/version metadata describing how fresh the provider catalog entry is
+
+### Deterministic handling
+- **Duplicates:** entries that resolve to the same canonical `code` within a market are deduplicated deterministically (first valid occurrence wins; later duplicates are ignored).
+- **Malformed entries:** entries missing a usable code or display name, or with an invalid market, are dropped deterministically rather than failing the whole catalog.
+- **Provider variants:** provider-specific field names and casing are mapped into the canonical schema so downstream consumers see one shape regardless of provider.
 
 ### Operator configuration
-- No new operator configuration is required. Nicknames reuse the existing privacy/storage configuration; operators who have disabled local user-managed metadata will see nicknames disabled consistently with other private fields.
+- Provider bank-directory sources are configured per corridor/market; the destination-market identifier from configuration is preserved on every normalized entry.
+- Operators can rely on the normalized output shape when adding or swapping providers; no consumer changes are required for provider variants.
 
 ### User-visible behavior
-- Beneficiary detail views show a private nickname field separate from verified identity data, with an edit control and inline length validation.
-- Clearing the nickname reverts the display to the provider-verified beneficiary name.
+- Bank lists shown to users are consistent across providers: canonical codes, clean display names, and the correct destination market.
+- Duplicate banks no longer appear multiple times, and malformed provider rows are silently skipped instead of breaking the bank picker.
+
+### Verification
+- Focused fixture tests cover corridor-specific success and failure cases and provider variants (field-name/casing differences, duplicates, malformed rows).

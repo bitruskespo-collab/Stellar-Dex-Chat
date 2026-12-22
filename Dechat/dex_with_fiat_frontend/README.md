@@ -19,6 +19,29 @@ Beneficiary verification results are rendered as one of four distinct user-visib
 - Provider codes and account identifiers are logged only in server-side diagnostics and must not be included in user-facing messages.
 - Corridor-specific success and failure cases are covered by automated tests to ensure state mapping and redaction behavior.
 
+## Provider bank-directory normalization (#393)
+
+Provider bank catalogs are normalized into one stable schema before being shown to users or used for payout routing. Each normalized entry contains:
+
+| Field | Meaning |
+| --- | --- |
+| `code` | Canonical bank code used for routing and deduplication. |
+| `displayName` | User-visible bank name. |
+| `market` | Destination-market identifier preserved from the corridor/provider response. |
+| `sourceFreshness` | Timestamp/age of the provider catalog the entry came from. |
+
+### Operator configuration
+
+- Normalization is applied per corridor; destination-market identifiers from the provider response are preserved rather than overwritten by the corridor default.
+- Duplicate entries are resolved deterministically (canonical code + market, keeping the freshest source) so repeated provider responses produce stable output.
+- Malformed entries (missing code, name, or market) are dropped deterministically and never surfaced to users.
+- Corridor-specific success and failure cases, plus provider variants, are covered by fixture tests.
+
+### User-visible behavior
+
+- Users see a single consistent bank list per corridor with canonical codes and display names, regardless of which provider supplied the catalog.
+- Stale or malformed provider entries are omitted rather than shown as broken options.
+
 ## Cross-service load and capacity limits (#534)
 
 This document defines the capacity model, budgets, load-test profiles, and operator indicators for each critical service boundary. Limits are configured and tested rather than inferred.
