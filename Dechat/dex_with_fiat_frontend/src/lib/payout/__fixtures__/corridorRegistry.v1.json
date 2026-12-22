@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "v1",
+  "corridors": [
+    {
+      "id": "nigeria-ngn-bank-transfer",
+      "enabled": true,
+      "country": {
+        "code": "NG",
+        "name": "Nigeria",
+        "aliases": ["nigeria", "ng"]
+      },
+      "fiatCurrency": {
+        "code": "NGN",
+        "minorUnits": 2
+      },
+      "payoutMethods": [
+        {
+          "id": "bank_transfer",
+          "provider": "paystack",
+          "requiredBeneficiaryFields": ["name", "account_number", "bank_code"]
+        }
+      ]
+    }
+  ]
+}

@@ -94,7 +94,22 @@ export const fxQuoteRequestSchema = z
   .object({
     tokenSymbol: z.literal('XLM'),
     tokenAmount: z.number().positive().max(1_000_000),
-    currency: z.literal('ngn'),
+    currency: z.preprocess(
+      (val) => (typeof val === 'string' ? val.trim().toUpperCase() : val),
+      z.string().regex(/^[A-Z]{3}$/),
+    ),
+    country: z
+      .preprocess(
+        (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+        z.string().min(2).max(50),
+      )
+      .default('nigeria'),
+    payoutMethod: z
+      .preprocess(
+        (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+        z.string().min(1).max(50),
+      )
+      .default('bank_transfer'),
   })
   .strict();
 
