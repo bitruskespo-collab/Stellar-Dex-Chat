@@ -21,6 +21,7 @@ import {
   logStructuredError,
   validationError,
 } from '@/lib/payout/errors';
+import { resolveCorridor } from '@/lib/payout/corridorRegistry';
 
 const RATE_LIMIT = { maxRequests: 10, windowMs: 60_000 };
 
@@ -63,7 +64,28 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const { tokenSymbol, tokenAmount, currency } = validation.data;
+  const { tokenSymbol, tokenAmount, currency, country, payoutMethod } =
+    validation.data;
+  const corridorResolution = resolveCorridor({
+    country,
+    currency,
+    payoutMethod,
+  });
+  if (!corridorResolution.ok) {
+    return validationError({
+      message: corridorResolution.message,
+      correlationId,
+      code: 'INVALID_INPUT',
+      issues: [
+        {
+          path: ['country', 'currency', 'payoutMethod'],
+          code: 'unsupported_corridor',
+          message: corridorResolution.message,
+        },
+      ],
+    });
+  }
+  const corridor = corridorResolution.corridor;
   const providerRequestId = randomUUID();
 
   try {
@@ -92,7 +114,7 @@ export async function POST(request: NextRequest) {
       exchangeRate: String(price.price),
       quotedAt,
       expiresAt: quotedAt + QUOTE_LOCK_DURATION_MS,
-      precisionDecimals: 2,
+      precisionDecimals: corridor.fiatCurrency.minorUnits,
       stale: price.stale,
     });
     const fiatAmountMinorUnits = BigInt(quote.fiatAmountMinorUnits);
