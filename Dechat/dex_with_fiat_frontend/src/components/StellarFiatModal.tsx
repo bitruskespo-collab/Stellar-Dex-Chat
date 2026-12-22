@@ -61,6 +61,11 @@ import {
 } from '@/lib/transactionFormProtection';
 import * as protectionModule from '@/lib/transactionFormProtection';
 import * as stellarContractModule from '@/lib/stellarContract';
+import {
+  getNetworkAssetManifest,
+  isAssetSupportedOnNetwork,
+  type NetworkAssetManifest,
+} from '@/lib/networkAssetManifest';
 
 interface StellarFiatModalProps {
   isOpen: boolean;
@@ -182,6 +187,11 @@ export default function StellarFiatModal({
   const [reconfirmationNotice, setReconfirmationNotice] = useState<string | null>(null);
   const [hasConfirmedUpdatedValues, setHasConfirmedUpdatedValues] = useState(false);
   const [quoteRefreshing, setQuoteRefreshing] = useState(false);
+  // Issue #380: Network-aware asset compatibility state
+  const [assetManifest, setAssetManifest] = useState<NetworkAssetManifest | null>(null);
+  const [assetCompatibilityNotice, setAssetCompatibilityNotice] = useState<string | null>(null);
+  const [assetSelectionInvalidated, setAssetSelectionInvalidated] = useState(false);
+  const lastAssetContextRef = useRef<{ account: string; network: string } | null>(null);
 
   useEffect(() => {
     const addr = connection.address || connection.publicKey;
@@ -381,6 +391,45 @@ export default function StellarFiatModal({
     isOpen,
   ]);
 
+  // Issue #380: Load the network-specific asset manifest and invalidate
+  // incompatible selections whenever the account or network changes.
+  useEffect(() => {
+    if (!isOpen) return;
+    const activeNetwork = connection.network || 'TESTNET';
+    const manifest = getNetworkAssetManifest(activeNetwork);
+    setAssetManifest(manifest);
+
+    const supported = isAssetSupportedOnNetwork('XLM', activeNetwork);
+    if (!supported) {
+      setAssetCompatibilityNotice(
+        `XLM is not available on ${activeNetwork}. Select a supported asset or switch networks to continue.`,
+      );
+      setAssetSelectionInvalidated(true);
+    } else {
+      setAssetCompatibilityNotice(null);
+    }
+
+    const previous = lastAssetContextRef.current;
+    const accountChanged = Boolean(previous && previous.account !== connection.publicKey);
+    const networkChanged = Boolean(previous && previous.network !== activeNetwork);
+    if (previous && (accountChanged || networkChanged)) {
+      // Invalidate any quote/simulation tied to the previous asset context.
+      setQuoteSnapshot(null);
+      setFiatEstimate(null);
+      setSimulationResult(null);
+      setFeeEstimate(null);
+      setRequiresPreSignConfirmation(false);
+      setHasPassedTwoFactor(false);
+      if (!supported) {
+        setAssetSelectionInvalidated(true);
+      }
+    }
+    lastAssetContextRef.current = {
+      account: connection.publicKey,
+      network: activeNetwork,
+    };
+  }, [isOpen, connection.network, connection.publicKey]);
+
   // Issue #56: Verify chain identity and contract metadata
   useEffect(() => {
     if (!isOpen) return;
@@ -563,6 +612,12 @@ export default function StellarFiatModal({
   ]);
 
   const refreshQuote = useCallback(async () => {
+    const activeNetwork = connection.network || 'TESTNET';
+    if (!isAssetSupportedOnNetwork('XLM', activeNetwork)) {
+      setFiatEstimate(null);
+      setIsFiatEstimateStale(false);
+      return;
+    }
     const parsed = parseAssetAmount(amount, { decimals: 7 });
     if (!parsed.success || parsed.stroops <= 0n) return;
     const xlm = Number(parsed.stroops) / 1e7;
@@ -584,7 +639,7 @@ export default function StellarFiatModal({
     } finally {
       setQuoteRefreshing(false);
     }
-  }, [amount, fiatCurrency]);
+  }, [amount, fiatCurrency, connection.network]);
 
   useEffect(() => {
     void refreshQuote();
@@ -650,11 +705,14 @@ export default function StellarFiatModal({
       bridgeLimit > stroopsAmount
       ? bridgeLimit - stroopsAmount
       : BigInt(0);
+  const activeNetwork = connection.network || 'TESTNET';
+  const isAssetCompatible = isAssetSupportedOnNetwork('XLM', activeNetwork);
   const isSubmitDisabled =
     isStatusLoading ||
     isStatusPending ||
     !connection.isConnected ||
     sessionExpired ||
+    !isAssetCompatible ||
     isAmountInvalid ||
     (isDepositFlow &&
       (isLoadingBridgeLimit || isLimitUnavailable || isOverLimit)) ||
@@ -795,6 +853,14 @@ export default function StellarFiatModal({
   };
 
   const handleAction = async (bypassReconfirmation = false) => {
+    if (!isAssetSupportedOnNetwork('XLM', connection.network || 'TESTNET')) {
+      const rawMsg = `XLM is not available on ${connection.network || 'TESTNET'}. Select a supported asset or switch networks before continuing.`;
+      setErrorMsg(rawMsg);
+      setAccessibleError(classifyError(rawMsg));
+      setStatus('error');
+      return;
+    }
+
     if (!connection.isConnected || sessionExpired) {
       const rawMsg = sessionExpired
         ? 'Wallet session has expired. Please reconnect to continue.'
@@ -1433,6 +1499,53 @@ export default function StellarFiatModal({
                 >
                   Reconnect
                 </button>
+              </div>
+            )}
+            {assetCompatibilityNotice && (
+              <div
+                data-testid="asset-compatibility-banner"
+                role="alert"
+                className="theme-soft-danger mb-4 rounded-xl border border-red-500/40 px-4 py-3"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="flex-1">
+                    <p className="font-semibold text-xs text-red-300">
+                      Asset unavailable on {activeNetwork}
+                    </p>
+                    <p className="text-[11px] text-red-200/80 mt-0.5">
+                      {assetCompatibilityNotice}
+                    </p>
+                    {assetManifest && (
+                      <p className="text-[10px] text-red-200/70 mt-1">
+                        Supported assets:{' '}
+                        {assetManifest.assets.map((a) => a.code).join(', ') || 'none'}
+                      </p>
+                    )}
+                    {assetSelectionInvalidated && (
+                      <button
+                        type="button"
+                        data-testid="asset-recovery-button"
+                        onClick={() => {
+                          setAssetSelectionInvalidated(false);
+                          setAssetCompatibilityNotice(null);
+                          setAmount('');
+                          setActivePreset(null);
+                          setQuoteSnapshot(null);
+                          setFiatEstimate(null);
+                          setSimulationResult(null);
+                          setFeeEstimate(null);
+                          setRequiresPreSignConfirmation(false);
+                          setStatus('idle');
+                          setErrorMsg('');
+                        }}
+                        className="mt-2 px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-semibold rounded-lg transition-colors"
+                      >
+                        Reset selection for {activeNetwork}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
             {!connection.isConnected && !sessionExpired && (
