@@ -524,6 +524,7 @@ Repo Avatar
 - **sdex:** Add safe offer cancellation
 - **portfolio:** Summarize Stellar asset balances
 - Add quote-reviewed Stellar swap trading flow
+- **notifications:** Add quiet-hour timezone controls and localized templates
 
 ### Fixed
 
@@ -1469,6 +1470,9 @@ Repo Avatar
 - **deps-dev:** Bump typescript in /Dechat/dex_with_fiat_frontend
 - **deps-dev:** Bump @testing-library/jest-dom
 - **deps:** Bump lucide-react in /Dechat/dex_with_fiat_frontend
+- **changelog:** Update changelog [skip ci]
+- **deps:** Bump react-window and @types/react-window
+- **deps:** Bump @google/generative-ai
 
 ### Deprecated
 
