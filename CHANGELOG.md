@@ -1084,6 +1084,10 @@ Repo Avatar
 - #393 Normalize provider bank-directory results by corridor
 - #394 Bind destination market to the payout quote snapshot
 - #395 Enforce corridor-specific payout amount bounds
+- #383 Add stablecoin price-deviation notices
+- #390 Expose supported payout methods by destination market
+- #391 Drive beneficiary forms from corridor-specific schemas
+- #536 Unify locale runtime architecture and locale release governanc
 
 ### Changed
 
@@ -1481,6 +1485,7 @@ Repo Avatar
 - **changelog:** Update changelog [skip ci]
 - **deps:** Bump react-window and @types/react-window
 - **deps:** Bump @google/generative-ai
+- **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
 
