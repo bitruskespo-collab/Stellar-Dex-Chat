@@ -74,5 +74,11 @@ MIT
 <!-- handsoff-issue-187 -->
 - #187: Add storage TTL and rent-budget regression coverage
 
-<!-- handsoff-issue-395 -->
-- #395: Enforce corridor-specific payout amount bounds
+<!-- handsoff-issue-524 -->
+- #524: Architect a policy engine for AI-derived Stellar transactions
+
+<!-- handsoff-issue-525 -->
+- #525: Design a single end-to-end transaction lifecycle state machine
+
+<!-- handsoff-issue-527 -->
+- #527: Harden Soroban event projection for reorgs and out-of-order ledgers
