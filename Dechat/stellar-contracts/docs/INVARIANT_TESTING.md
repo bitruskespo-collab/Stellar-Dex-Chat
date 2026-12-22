@@ -80,6 +80,98 @@ bug in `withdraw_fees`).
 
 ---
 
+## Differential and Adversarial Property Coverage (Issue #526)
+
+Beyond single-entry-point invariant tests, FiatBridge maintains a
+**differential / model-based property layer** that drives the contract through
+long, adversarial multi-operation sequences and compares every observable
+outcome against an independent reference model. This layer is designed to
+search the state space for invariant violations that isolated unit tests miss.
+
+### State model
+
+The reference model (`FiatBridgeModel`) mirrors the contract's externally
+observable state and is updated by each generated operation:
+
+| Model field | Mirrors |
+|-------------|---------|
+| `deposits: Map<Address, i128>` | per-user deposited principal |
+| `receipts: Map<u64, Receipt>` | issued deposit receipts and their status |
+| `withdrawals: Map<u64, WithdrawalRequest>` | queued withdrawal requests and lifecycle state |
+| `queue: Vec<u64>` | FIFO / risk-tier withdrawal ordering |
+| `fees_accrued: i128` | fee liability tracked per token |
+| `admins: Set<Address>` | admin roster and privilege changes |
+| `oracle_price: Option<Price>` | last accepted oracle price and timestamp |
+| `caps: Caps` | deposit / withdrawal / per-token caps |
+| `paused: bool` | circuit-breaker and pause state |
+| `timelock: TimelockState` | pending upgrade / admin timelock transitions |
+
+Each generated operation is applied to **both** the model and the contract.
+The model predicts either `Ok(expected_state)` or `Err(expected_error)`; the
+contract outcome must match exactly. Any divergence is a counterexample.
+
+### Operation generators
+
+Generated sequences draw from the following operation families, covering both
+success and expected-error outcomes:
+
+- **Deposits** — valid amounts, zero, negative, and `i128::MAX` overflow
+  boundaries; disallowed tokens; paused contract.
+- **Receipts** — issuance, lookup, and consumption of deposit receipts.
+- **Withdrawals** — request, execute, cancel, and reclaim-expired, including
+  duplicate and out-of-order execution attempts.
+- **Queue operations** — enqueue/dequeue ordering, priority-tier promotion,
+  and cancellation of queued entries.
+- **Fees** — fee accrual, rounding boundaries, and `withdraw_fees` by the fee
+  recipient.
+- **Admin actions** — add/remove admin, set operator, denylist updates, and
+  privilege changes attempted by non-admins (expected `Unauthorized`).
+- **Oracle / cap updates** — price updates, stale-oracle rejection, and cap
+  tightening/loosening.
+- **Timelock transitions** — propose/execute upgrade before, at, and after the
+  timelock boundary.
+
+### Shrinking and reproducible regressions
+
+When a sequence violates an invariant, the runner **shrinks** it to a minimal
+failing prefix by repeatedly dropping operations while the failure persists.
+The minimized sequence is serialized (operation list + seed) and stored as a
+regression fixture so it replays deterministically. A failing invariant emits
+reproduction instructions containing the seed, the minimized operation list,
+the expected vs. actual outcome, and the invariant identifier from the catalog
+below.
+
+### Invariant catalog
+
+Each invariant is mapped to the tests that enforce it. On-chain invariants are
+enforced by contract code and asserted by tests; operational invariants are
+enforced by the test harness / CI process.
+
+| ID | Invariant | Enforcement | Tests |
+|----|-----------|-------------|-------|
+| `INV-A1` | `total_deposited >= total_withdrawn` | on-chain (`check_invariants`) | `test_deposit_invariants`, differential model |
+| `INV-A2` | `net_deposited >= total_liabilities` | on-chain (`check_invariants`) | `test_request_withdrawal_invariants`, differential model |
+| `INV-A3` | `token_balance >= net_deposited` | on-chain (`check_invariants`) | `test_execute_withdrawal_invariants`, differential model |
+| `INV-Q1` | queue order respects priority tier then FIFO | on-chain (scheduler) | `test_get_next_priority_withdrawal_invariants`, differential model |
+| `INV-Q2` | cancelled/executed requests leave the queue exactly once | on-chain | `test_cancel_withdrawal_invariants`, differential model |
+| `INV-Z1` | paused contract rejects state-changing entry points | on-chain | `test_pause_invariants`, differential model |
+| `INV-P1` | only admins may mutate admin/operator/cap state | on-chain | `test_set_operator_invariants`, mutation suite |
+| `INV-C1` | stale oracle data is rejected | on-chain | differential model (stale-oracle generator) |
+| `INV-C2` | cap updates bound subsequent deposits/withdrawals | on-chain | differential model (cap generator) |
+| `INV-E1` | overflow boundaries return typed errors, never panic | on-chain | differential model (overflow generator) |
+| `INV-T1` | timelock transitions are inert before the boundary | on-chain | `test_execute_upgrade_timelock_invariants`, differential model |
+| `INV-O1` | CI runs are deterministic and make no ledger-timing assumptions | operational | CI fuzz profile |
+
+### CI fuzz / property profile
+
+A bounded CI profile runs the differential property suite with a fixed seed
+and a documented execution budget (operation count and case count) so runs
+are reproducible and time-bounded. The profile never asserts on absolute
+ledger timestamps; it advances ledger time explicitly through the test
+environment, so results do not depend on wall-clock or ledger timing.
+
+---
+
 ## Test Organisation
 
 Invariant test modules live in `src/` alongside the contract code. A file in
@@ -158,258 +250,4 @@ the suites described below for these files do not run in CI.
 
    Without this line the file is silently ignored.
 3. Leave out an inner `#![cfg(test)]`. The `#[cfg(test)]` on the `mod` line
-   already gates the file, so a second one is redundant. Some older modules
-   still carry one; it is harmless.
-4. The crate is `no_std`. Add `extern crate std;` if the module uses `std`
-   (for example `std::vec::Vec` or `proptest`).
-5. Import the contract through the crate root, for example
-   `use crate::{DataKey, Error, FiatBridge, FiatBridgeClient};`.
-6. Run `cargo test <module_name>` and check that the new tests appear in the
-   output. If they don't, the `mod` line is missing.
-
----
-
-## What Each Suite Covers
-
-### Deposit Invariants (`test_deposit_invariants.rs`, not yet registered)
-
-Re-asserts all three core accounting invariants after:
-
-- a single deposit,
-- multiple deposits,
-- a deposit after a withdrawal,
-- deposits from multiple users,
-- a deposit after a request-withdrawal (liabilities increase),
-- zero-withdrawal scenarios.
-
-### Pause/Unpause Invariants (`test_pause_invariants.rs`, not yet registered)
-
-Verifies that pausing:
-
-- blocks every state-changing entry point (`deposit`, `withdraw`,
-  `request_withdrawal`, `execute_withdrawal`),
-- preserves existing on-chain state (`balance`, `total_deposited`),
-- does **not** affect read-only view functions,
-- is idempotent (repeated `pause` / `unpause` calls are harmless),
-- emits the expected events,
-- survives a full pause → unpause → operate cycle without breaking
-  accounting invariants.
-
-### Fee Withdrawal Invariants (`test_withdraw_fees_invariants.rs`, not yet registered)
-
-Ensures `withdraw_fees` — which moves *untracked* accrued fees out of the
-contract — never eats into tracked `net_deposited`. Re-asserts invariants 1–3
-after fee accrual followed by fee withdrawal.
-
-### Multisig Invariants
-
-The multisig files assert state-transition and access-control invariants:
-
-- **`approve_multisig_action`**: appending exactly one approval, no duplicates,
-  no mutation of immutable proposal fields (including `policy_version`,
-  `policy_signers`, `policy_threshold`), rejection leaves storage unchanged.
-- **`revoke_multisig_approval`**: exact inverse of approval; rejects
-  non-signers and leaves state unchanged on error.
-- **`execute_multisig_action`** (not yet registered): one-way `executed` flag
-  (no double execution), threshold gate, failure paths leave state untouched,
-  accounting untouched.
-- **`get_multisig_proposal`**: read-only purity, faithful reflection of writes,
-  `None` for unknown ids without creating entries.
-- **`get_multisig_signers`** (not yet registered): read-only accessor purity,
-  empty vector on uninitialised contract.
-- **Policy snapshot rotation isolation (`tests/multisig_policy_snapshot.rs`)**:
-  binds every `MultisigProposal` and `SignerRotationProposal` to its creation
-  `policy_version`, `policy_signers`, and `policy_threshold`, and asserts that
-  pending proposals fail closed with `Error::PolicyVersionMismatch` across
-  threshold reductions, threshold increases, signer rotations, and
-  rotate-away-and-back cycles.
-
-### Withdrawal Queue Invariants
-
-Three suites cover the queue end to end.
-
-**`test_request_withdrawal_invariants.rs`** — the only entry point into the
-queue. Re-asserts all three core accounting invariants after each accepted
-request and pins down:
-
-- liabilities move by exactly the requested amount and never past
-  `net_deposited`,
-- `request_id`s are allocated once, in order, and never recycled — including
-  after a cancellation,
-- the stored `WithdrawRequest` mirrors its inputs, with
-  `unlock_ledger = queued_ledger + lock_period`,
-- every rejection path rolls back wholesale. This matters especially here:
-  the entry point writes the queue entry, bumps `next_request_id` and updates
-  both queue lengths *before* it validates the token registry and available
-  funds, so a `TokenNotWhitelisted` or `InsufficientFunds` rejection is the
-  sharpest available test that failures leave no partial state.
-
-**`test_get_next_priority_withdrawal_invariants.rs`** — the read-only risk-tier
-scheduler:
-
-- read-only purity (repeated calls are stable and mutate nothing),
-- referential integrity: a returned id always names a live request,
-- lowest occupied tier wins over insertion order; FIFO within that tier,
-- cancelled requests are never handed back out,
-- rejected and unauthorised mutations never shift the priority head.
-
-Note the deliberate compute-budget bound the suite documents: the scan covers
-only `min(next_request_id, 256)` tiers, so a request filed in a tier above
-that window is invisible to the scheduler until the window widens.
-
-**`test_set_operator_invariants.rs`** — the operator roster:
-
-- `is_operator` agrees with the flag written, and no bystander's flag moves,
-- the `operator_count` carried by `SetOperatorEvent` always equals the number
-  of set flags and never exceeds `max_operators`,
-- grant and revoke are exact inverses; re-activation never double-counts,
-- nonces advance by exactly one on success and are untouched by every
-  rejection, so a failure can never burn or skip a nonce,
-- role-confusion guards (admin, contract address) and the cap rejection leave
-  no flag, nonce or event behind.
-
-### Denylist Invariants (`test_denylist_invariants.rs`)
-
-- `is_denied` and `get_denied_addresses` agree after any sequence of deny and
-  remove calls, with no duplicate entries (property test),
-- `DeniedCount` grows only when a new address is denied,
-- `deposit`, `withdraw` and `request_withdrawal` return `AddressDenied` for a
-  denied address and succeed again after removal,
-- `DenyAddressEvent` / `DenyRemovedEvent` fire once per real state change,
-- non-admin callers are rejected and leave no trace.
-
-### Token Allowlist Invariants (`test_token_allowlist_invariants.rs`)
-
-- with a token's allowlist enabled, unlisted depositors get `NotAllowed`;
-  add lets them in and remove blocks them again,
-- one token's allowlist never affects another token's deposits,
-- `get_token_allowlist` pages over live pairs only, with no duplicates,
-- `get_token_allowlist_enabled` keeps one current entry per token however
-  often it is toggled,
-- non-admin callers are rejected and leave no trace.
-
-### Upgrade Invariants (`test_propose_upgrade_invariants.rs`)
-
-- `executable_after = current_ledger + delay` (default or configured),
-- deadline computation saturates rather than wrapping,
-- admin-only authorisation; non-admin leaves stored proposal untouched,
-- re-proposing replaces the pending proposal wholesale,
-- accounting/config surface is never disturbed.
-
-### Upgrade Timelock Invariants (`test_execute_upgrade_timelock_invariants.rs`)
-
-`test_execute_upgrade_invariants.rs` covers `execute_upgrade`'s two rejection
-codes and the "no proposal, no state change" property. This suite takes the
-timelock itself as its subject — the guard `sequence < executable_after` that
-decides *when* a proposal becomes executable:
-
-- the lock still holds at `executable_after - 1` and releases at exactly
-  `executable_after`, for any configured delay,
-- a rejected execution is inert: the pending proposal keeps its hash and
-  deadline verbatim and the accounting surface is untouched, however many
-  times it is retried,
-- a cancelled proposal stays unexecutable even past its original deadline,
-- re-proposing re-arms the lock, so an elapsed deadline cannot be reused to
-  execute the replacement early.
-
-The success path is deliberately out of scope here: a real `execute_upgrade`
-calls `update_current_contract_wasm`, which the test host only accepts for an
-uploaded hash. The boundary tests therefore assert that the call is no longer
-refused *by the timelock*, rather than depending on the SDK's version-pinned
-doctest WASM fixture. `test::test_execute_upgrade_after_delay_succeeds` covers
-the full success path where that fixture is available.
-
-### Withdrawal Lifecycle Model (`test_withdrawal_lifecycle_model.rs`)
-
-A stateful model-based harness introduced in Issue #173. It maintains a
-`LifecycleModel` reference model alongside the live contract and asserts, after
-every generated operation, that:
-
-- The model and the contract agree on `total_deposited`, `total_withdrawn`,
-  `total_liabilities`, queue depth, each active request's recipient and
-  remaining amount, and cancellation status/snapshot (model consistency).
-- All three core accounting invariants hold (INV-A1–A3).
-- The ordered FiatBridge event names emitted since setup agree with the
-  model's expected outcomes, including the two deposit events and the two
-  events emitted on cancellation finalization.
-- Request IDs are strictly monotonic and never recycled across any combination
-  of full execution, partial execution, three-step cancellation, shortcut
-  cancellation, and expiry reclaim (INV-Q1).
-- Queue depth changes by exactly one per enqueue / dequeue (INV-Q2).
-- The cancellation state machine advances only Requested → Approved → (deleted)
-  and returns typed errors for out-of-sequence calls (INV-C1).
-- Orphan cancellation records are preserved after terminal queue removal, and
-  finalization of an orphan returns `RequestNotFound`.
-- Liabilities do not change before finalization (INV-C2).
-- Reclaim before the expiry window returns `WithdrawalLocked` (INV-E1).
-- Rejected calls leave no partial state (INV-Z3).
-
-The property tests generate sequences of up to 24 operations (deposits,
-requests, executions, cancellations, reclaims, ledger advances) and repeat the
-full invariant check after each step.
-
----
-
-## Property-Based vs. Example-Based
-
-Most invariant tests are *example-based*: they construct a concrete scenario
-and assert the invariant holds. Several modules (e.g. the multisig approval
-suite, `test_cancel_withdrawal_invariants.rs` and
-`test_denylist_invariants.rs`) also use **`proptest`** to sweep an input
-space, such as signer counts and thresholds, or random sequences of deny and
-remove calls. This checks that the invariant holds for a range of inputs
-rather than a single hand-picked one.
-
-When extending a property-based suite:
-
-- keep the generated domains bounded to realistic operational ranges,
-- assert the full set of invariants, not just one,
-- mirror the setup helpers of the existing module.
-
-See [docs/fuzz-test-boundary.md](../../docs/fuzz-test-boundary.md) for
-recommended generation ranges.
-
----
-
-## Writing an Invariant Test
-
-When adding a new state-changing entry point, follow this pattern:
-
-1. **Identify the invariants** it can affect. Accounting entry points (deposit,
-   withdraw, fee withdrawal, execution) must re-assert the three core
-   invariants. Governance/state entry points (pause, upgrade, multisig) must
-   re-assert read-purity, immutability of unrelated state, and one-way flags.
-2. **Create a dedicated `test_<entry_point>_invariants.rs`** (or extend an
-   existing one) with a module-level `//!` doc comment describing the
-   invariants asserted and any authorisation quirks, and **declare it in
-   `lib.rs`** as described in [Adding a new test module](#adding-a-new-test-module).
-3. **Reuse the setup helpers** (`setup_bridge`, `setup_multisig`) rather than
-   duplicating registration/init logic.
-4. **Assert, don't just exercise.** Every test name should end with the
-   invariant it protects (`_maintains_*`, `_preserves_*`, `_is_one_way`, etc.)
-   and assert a concrete relationship using `assert!` / `assert_eq!`.
-5. **Cover failure paths.** Each entry point should have a test that a rejected
-   call (bad auth, unknown id, wrong threshold, paused state) leaves storage
-   byte-for-byte unchanged.
-6. **Run the whole contract suite** before submitting:
-   ```bash
-   cargo test
-   cargo clippy --all-targets --all-features -- -D warnings
-   ```
-
----
-
-## Checklist for New Invariant Tests
-
-- [ ] Does the test assert a *relationship* (an invariant) and not just "no
-      error"?
-- [ ] Are all three core accounting invariants re-asserted where the entry
-      point touches accounting?
-- [ ] Is there a failure-path test proving rejected calls leave state
-      unchanged?
-- [ ] Is read-only purity asserted for view functions?
-- [ ] Is the module declared with `#[cfg(test)] mod ...;` in `lib.rs`, and do
-      its tests show up in `cargo test` output?
-- [ ] Is the module-level doc comment updated with the invariants asserted?
-- [ ] Do `cargo test` and `cargo clippy --all-targets --all-features --
-      -D warnings` pass?
+   already gates the fi

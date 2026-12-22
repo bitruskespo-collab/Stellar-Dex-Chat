@@ -102,6 +102,21 @@ describe('POST /api/fx-quote', () => {
     expect(getTokenPriceMock).not.toHaveBeenCalled();
   });
 
+  it('rejects unsupported corridor combinations before quoting', async () => {
+    const response = await POST(
+      makeRequest({
+        tokenSymbol: 'XLM',
+        tokenAmount: 10,
+        currency: 'GHS',
+        country: 'nigeria',
+        payoutMethod: 'bank_transfer',
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(getTokenPriceMock).not.toHaveBeenCalled();
+  });
+
   it('rejects amounts that round below one minor unit', async () => {
     const response = await POST(
       makeRequest({

@@ -22,6 +22,7 @@ import {
   getWalletIdentityScope,
   validateBeneficiaryVerification,
 } from '@/lib/payout/beneficiaryVerification';
+import { resolveCorridor } from '@/lib/payout/corridorRegistry';
 
 const RATE_LIMIT = { maxRequests: 5, windowMs: 60_000 };
 
@@ -111,7 +112,28 @@ export async function POST(request: NextRequest) {
       bank_code,
       currency,
       verificationToken,
+      country,
     } = validationResult.data;
+
+    const corridorResolution = resolveCorridor({
+      country: country ?? 'nigeria',
+      currency,
+      payoutMethod: 'bank_transfer',
+    });
+    if (!corridorResolution.ok) {
+      return validationError({
+        message: corridorResolution.message,
+        correlationId,
+        code: 'INVALID_INPUT',
+        issues: [
+          {
+            path: ['country', 'currency'],
+            code: 'unsupported_corridor',
+            message: corridorResolution.message,
+          },
+        ],
+      });
+    }
 
     const identity = await resolveCallerIdentity(request);
     const userScope = getWalletIdentityScope(identity);
@@ -162,7 +184,9 @@ export async function POST(request: NextRequest) {
       correlationId,
     });
 
-    const provider = getPayoutProvider();
+    const provider = getPayoutProvider(
+      corridorResolution.payoutMethod.provider,
+    );
     const breaker = getProviderCircuitBreaker(
       provider.name,
       'recipient_creation',

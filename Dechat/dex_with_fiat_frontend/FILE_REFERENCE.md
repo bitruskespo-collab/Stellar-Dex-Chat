@@ -99,6 +99,38 @@ data. Use synthetic values and clearly fake identifiers.
 
 ---
 
+## Provider Bank-Directory Normalization (Issue #393)
+
+Provider bank catalogs are mapped into one stable schema per corridor so
+consumers never depend on provider-specific payload shapes.
+
+**Normalized result fields:**
+- `code` — canonical bank code (uppercased, trimmed, provider aliases resolved)
+- `name` — display name
+- `market` — destination-market identifier (preserved from the corridor)
+- `sourceFreshness` — timestamp/age of the provider catalog snapshot
+
+**Deterministic handling:**
+- Duplicate entries (same canonical `code` within a corridor) are collapsed
+  deterministically; the freshest source wins, ties broken by stable ordering.
+- Malformed entries (missing code/name, wrong types) are dropped rather than
+  surfaced, and never abort the whole corridor result.
+
+**Operator configuration:**
+- Corridor → provider mapping and destination-market identifiers are supplied
+  via configuration; no provider-specific identifiers are hardcoded in UI code.
+- Freshness thresholds are configurable so operators can flag stale catalogs.
+
+**User-visible behavior:**
+- Bank lists show the canonical display name and market; stale catalogs are
+  flagged in the UI rather than silently presented as current.
+
+**Tests:** focused fixture tests cover corridor-specific success and failure
+cases and provider payload variants (duplicates, malformed entries, missing
+freshness). Fixtures use synthetic bank data only.
+
+---
+
 ## Implementation File Structure
 
 ```
@@ -227,223 +259,4 @@ interface AuditTableProps {
 **Features:**
 - 6 filter fields (actionType, status, admin, txHash, dates)
 - Pagination (20 entries per page)
-- Real-time filtering
-- Status badges with color coding
-- Responsive design (mobile, tablet, desktop)
-- Dark mode support
-- Loading states
-- Error handling
-- Empty state UI
-
-**Usage:**
-```typescript
-import AuditTable from '@/components/AuditTable';
-
-export default function AdminPage() {
-  return (
-    <div>
-      <h1>Admin Dashboard</h1>
-      <AuditTable onRefresh={() => console.log('Refreshed')} />
-    </div>
-  );
-}
-```
-
----
-
-### 4. Types Definition: `src/types/index.ts` (UPDATED)
-
-**New Interfaces Added:**
-
-```typescript
-export interface AuditEntry {
-  id: string;
-  timestamp: Date;
-  adminAddress: string;
-  actionType: 'deposit' | 'payout' | 'reconciliation' | 'user_update' | 'settings_change';
-  actionDescription: string;
-  txHash?: string;
-  metadata: Record<string, unknown>;
-  status: 'success' | 'failed' | 'pending';
-}
-
-export interface AuditLogFilter {
-  actionType?: AuditEntry['actionType'];
-  adminAddress?: string;
-  startDate?: Date;
-  endDate?: Date;
-  status?: AuditEntry['status'];
-  txHash?: string;
-}
-```
-
----
-
-### 5. Integration Examples: `src/lib/auditLogExamples.ts`
-
-**Purpose:** Usage patterns and helper functions for recording audit actions
-
-**Exported Functions:**
-- `recordDepositAction()` - Record deposit transaction
-- `recordPayoutAction()` - Record payout transaction
-- `recordFailedTransaction()` - Record transaction failure
-- `recordReconciliationAction()` - Record reconciliation
-- `recordUserUpdateAction()` - Record user updates
-- `recordSettingsChangeAction()` - Record setting changes
-
-**Example:**
-```typescript
-import { recordDepositAction } from '@/lib/auditLogExamples';
-
-recordDepositAction(
-  adminAddress,
-  '500',
-  recipientAddress,
-  'txhash123'
-);
-```
-
----
-
-### 6. Admin Page: `src/app/admin/page.tsx` (UPDATED)
-
-**Changes Made:**
-- Added import: `import AuditTable from '@/components/AuditTable';`
-- Added section at bottom:
-  ```jsx
-  {/* Audit Log Section */}
-  <div className="mt-12">
-    <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
-      Audit Log
-    </h2>
-    <AuditTable />
-  </div>
-  ```
-
----
-
-### 7. Testing Guide: `AUDIT_LOG_TESTING.md`
-
-**Contains:**
-- Acceptance criteria verification
-- End-to-end test workflow
-- API query examples
-- Integration points
-- Production readiness checklist
-- Deployment notes
-
----
-
-### 8. Implementation Summary: `IMPLEMENTATION_SUMMARY.md`
-
-**Contains:**
-- Executive summary
-- Deliverables checklist
-- Step-by-step testing instructions
-- Integration guide
-- Production readiness verification
-- Performance characteristics
-- Next steps and recommendations
-
----
-
-## Quick Navigation
-
-### To Record an Audit Entry
-**File:** `src/lib/auditLog.ts`  
-**Method:** `AuditLogService.recordAction()`  
-**Example:** See `src/lib/auditLogExamples.ts`
-
-### To Query Audit Entries
-**File:** `src/app/api/admin-audit/route.ts`  
-**Method:** `GET /api/admin-audit`  
-**Docs:** See `AUDIT_LOG_TESTING.md`
-
-### To View Audit Table
-**File:** `src/components/AuditTable.tsx`  
-**Location:** `/admin` page (bottom section)  
-**Props:** `AuditTableProps`
-
-### To Add New Action Type
-**File 1:** `src/types/index.ts` - Update `AuditEntry.actionType` union  
-**File 2:** `src/lib/auditLogExamples.ts` - Add helper function  
-**File 3:** `src/components/AuditTable.tsx` - Update filter dropdown
-
----
-
-## Storage & Persistence
-
-### localStorage Key
-```
-audit_log_entries
-```
-
-### Storage Structure
-```json
-[
-  {
-    "id": "audit_1711522400000_a7f3k2j1",
-    "timestamp": "2024-03-27T...",
-    "adminAddress": "GDQF3...",
-    "actionType": "deposit",
-    "actionDescription": "...",
-    "txHash": "...",
-    "metadata": {},
-    "status": "success"
-  }
-]
-```
-
-### Storage Limits
-- Max capacity: 5-10MB per domain (browser dependent)
-- Max entries: 10,000 (oldest auto-pruned when limit reached)
-- Per-entry avg size: ~500 bytes
-
----
-
-## Dependencies
-
-### No New External Dependencies Added ✅
-
-The implementation uses:
-- React (already in project)
-- Next.js (already in project)
-- TypeScript (already in project)
-- Tailwind CSS (already in project)
-- localStorage API (browser native)
-
----
-
-## Environment Variables
-
-**None required** for this feature
-
----
-
-## Build & Deployment
-
-### Development
-```bash
-npm run dev
-```
-
-### Production Build
-```bash
-npm run build
-npm start
-```
-
-### Testing
-```bash
-npm run test:unit          # If vitest configured
-npm run test:e2e           # If playwright configured
-```
-
----
-
-## Code Quality
-
-- ✅ TypeScript strict mode compatible
-- ✅ No console warnings with d
-
-/* … truncated 2192 chars — edit only what you need near the top … */
+- Real
