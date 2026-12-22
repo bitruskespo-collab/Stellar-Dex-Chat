@@ -48,6 +48,120 @@ export const QUOTE_VALIDITY_WINDOW_MS = 60_000; // 60 seconds
 export const DEFAULT_PRICE_TOLERANCE_PERCENT = 1.0; // 1% material price change threshold
 
 /**
+ * Explicit, configurable thresholds for liquidity-aware swap review warnings.
+ *
+ * - `maxQuoteToLiquidityPercent`: warn when the quoted swap size exceeds this
+ *   percentage of the available liquidity for the route.
+ * - `maxPriceImpactPercent`: warn when the measured price impact of the quote
+ *   exceeds this percentage.
+ *
+ * Warnings are advisory only: they never replace or relax the exact
+ * minimum-received protection enforced by the swap transaction.
+ */
+export interface LiquidityWarningConfig {
+  maxQuoteToLiquidityPercent: number;
+  maxPriceImpactPercent: number;
+}
+
+export const DEFAULT_LIQUIDITY_WARNING_CONFIG: LiquidityWarningConfig = {
+  maxQuoteToLiquidityPercent: 10, // warn when quote size > 10% of available liquidity
+  maxPriceImpactPercent: 2, // warn when measured price impact > 2%
+};
+
+export type SwapWarningCode = 'liquidity_ratio_exceeded' | 'price_impact_exceeded';
+
+export interface SwapReviewWarning {
+  code: SwapWarningCode;
+  message: string;
+  measuredPercent: number;
+  thresholdPercent: number;
+  quoteTimestamp: number;
+}
+
+export interface SwapReviewWarningInput {
+  /** Quoted size of the swap, in the same unit as `availableLiquidity`. */
+  quotedSize: number;
+  /** Available liquidity for the route, in the same unit as `quotedSize`. */
+  availableLiquidity: number;
+  /** Measured price impact of the quote, as a percentage (e.g. 1.5 for 1.5%). */
+  priceImpactPercent: number;
+  /** Timestamp (ms since epoch) of the quote being reviewed. */
+  quoteTimestamp: number;
+  /** Optional threshold overrides; defaults to DEFAULT_LIQUIDITY_WARNING_CONFIG. */
+  config?: Partial<LiquidityWarningConfig>;
+}
+
+export interface SwapReviewWarningResult {
+  warnings: SwapReviewWarning[];
+  quoteToLiquidityPercent: number;
+  priceImpactPercent: number;
+  quoteTimestamp: number;
+  /** Always true: warnings are advisory and never replace min-received protection. */
+  preservesMinimumReceivedProtection: true;
+}
+
+/**
+ * Evaluates liquidity-aware warnings for a swap review.
+ *
+ * Thresholds are inclusive boundaries: a value equal to the threshold does not
+ * warn; a value strictly greater than the threshold warns.
+ */
+export function evaluateSwapReviewWarnings({
+  quotedSize,
+  availableLiquidity,
+  priceImpactPercent,
+  quoteTimestamp,
+  config,
+}: SwapReviewWarningInput): SwapReviewWarningResult {
+  const thresholds: LiquidityWarningConfig = {
+    ...DEFAULT_LIQUIDITY_WARNING_CONFIG,
+    ...config,
+  };
+
+  const quoteToLiquidityPercent =
+    availableLiquidity > 0 ? (quotedSize / availableLiquidity) * 100 : Infinity;
+
+  const warnings: SwapReviewWarning[] = [];
+
+  if (quoteToLiquidityPercent > thresholds.maxQuoteToLiquidityPercent) {
+    const measured = Number.isFinite(quoteToLiquidityPercent)
+      ? `${quoteToLiquidityPercent.toFixed(2)}%`
+      : 'an unbounded share';
+    warnings.push({
+      code: 'liquidity_ratio_exceeded',
+      message: `Quoted size is ${measured} of available liquidity (threshold ${thresholds.maxQuoteToLiquidityPercent}%). Quote timestamp: ${new Date(
+        quoteTimestamp,
+      ).toISOString()}.`,
+      measuredPercent: quoteToLiquidityPercent,
+      thresholdPercent: thresholds.maxQuoteToLiquidityPercent,
+      quoteTimestamp,
+    });
+  }
+
+  if (priceImpactPercent > thresholds.maxPriceImpactPercent) {
+    warnings.push({
+      code: 'price_impact_exceeded',
+      message: `Measured price impact is ${priceImpactPercent.toFixed(
+        2,
+      )}% (threshold ${thresholds.maxPriceImpactPercent}%). Quote timestamp: ${new Date(
+        quoteTimestamp,
+      ).toISOString()}.`,
+      measuredPercent: priceImpactPercent,
+      thresholdPercent: thresholds.maxPriceImpactPercent,
+      quoteTimestamp,
+    });
+  }
+
+  return {
+    warnings,
+    quoteToLiquidityPercent,
+    priceImpactPercent,
+    quoteTimestamp,
+    preservesMinimumReceivedProtection: true,
+  };
+}
+
+/**
  * Creates a quote snapshot with timestamp and source identity.
  */
 export function createQuoteSnapshot(
