@@ -2,6 +2,23 @@
 
 Frontend for the Dechat DEX with fiat on/off-ramp, chat, event projection, payout APIs, provider calls, and contract interactions.
 
+## Beneficiary verification outcomes (#392)
+
+Beneficiary verification results are rendered as one of four distinct user-visible states. Raw provider responses, provider error codes, and beneficiary account details are never shown in rendered text.
+
+| State | User-visible meaning | Retry guidance |
+| --- | --- | --- |
+| Verified | The beneficiary account was verified and can receive payouts. | No retry needed. |
+| Rejected | The beneficiary account could not be verified. | Review the beneficiary details and submit a new verification request. |
+| Inconclusive | The provider could not determine a result. | Wait briefly and retry verification; if it persists, contact support. |
+| Unavailable | Verification is temporarily unavailable. | Retry later; no beneficiary changes are required. |
+
+### Operator configuration
+
+- Provider verification outcomes are mapped to the four states above before rendering; unmapped or malformed provider responses fall back to `Unavailable`.
+- Provider codes and account identifiers are logged only in server-side diagnostics and must not be included in user-facing messages.
+- Corridor-specific success and failure cases are covered by automated tests to ensure state mapping and redaction behavior.
+
 ## Cross-service load and capacity limits (#534)
 
 This document defines the capacity model, budgets, load-test profiles, and operator indicators for each critical service boundary. Limits are configured and tested rather than inferred.
