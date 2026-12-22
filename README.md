@@ -73,3 +73,6 @@ MIT
 
 <!-- handsoff-issue-187 -->
 - #187: Add storage TTL and rent-budget regression coverage
+
+<!-- handsoff-issue-524 -->
+- #524: Architect a policy engine for AI-derived Stellar transactions
