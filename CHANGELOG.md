@@ -1076,6 +1076,10 @@ Repo Avatar
 - #529 Add distributed payout saga recovery and reconciliation
 - #530 Establish account and wallet session isolation guarantees
 - #531 Create a unified secrets, credential, and key rotation framewo
+- #524 Architect a policy engine for AI-derived Stellar transactions
+- #525 Design a single end-to-end transaction lifecycle state machine
+- #526 Add differential and adversarial property coverage for FiatBri
+- #527 Harden Soroban event projection for reorgs and out-of-order le
 
 ### Changed
 
@@ -1473,6 +1477,7 @@ Repo Avatar
 - **changelog:** Update changelog [skip ci]
 - **deps:** Bump react-window and @types/react-window
 - **deps:** Bump @google/generative-ai
+- **changelog:** Update changelog [skip ci]
 
 ### Deprecated
 
