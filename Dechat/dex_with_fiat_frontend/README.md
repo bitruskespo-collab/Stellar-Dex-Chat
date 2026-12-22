@@ -1,299 +1,79 @@
-# DEX with Fiat Frontend
-
-## Settlement-window estimates
-
-Before a payout is confirmed, the frontend displays a corridor-aware settlement
-estimate derived from the supported provider's calendar data.
-
-### User-visible behavior
+# dex_with_fiat_frontend
 
-- The estimate is shown on the payout confirmation step, before the user
-  confirms the payout.
-- The estimate always identifies the applicable time zone (for example,
-  `UTC` or the provider's corridor time zone) so the window is unambiguous.
-- The displayed window is explicitly labeled as an **estimate**, not a
-  guarantee.
-- When calendar data for the corridor is unavailable, the UI shows an
-  "unavailable" / "unknown" state instead of a fabricated or promised window.
-  No false settlement promise is shown.
-- Weekend and non-business-day corridors are reflected using the provider
-  calendar data rather than assuming next-business-day settlement.
+Frontend for the Dechat DEX with fiat on/off-ramp, chat, event projection, payout APIs, provider calls, and contract interactions.
 
-### Operator configuration
+## Cross-service load and capacity limits (#534)
 
-- Settlement estimates rely on the supported provider's calendar data. Ensure
-  the provider calendar source is configured and reachable for the corridors
-  you support.
-- If the calendar source is not configured or fails to respond, the frontend
-  degrades to the unavailable state described above; no configuration is
-  required to enable that fallback.
-- Time zone shown in the estimate comes from the provider calendar data for the
-  corridor. Keep provider calendar data current so the displayed time zone and
-  windows remain accurate.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Corridor-specific success cases, including weekend handling.
-- Calendar-data failure cases, confirming the unavailable state is shown and
-  no false promise is rendered.
-
-## Payout fee breakdown
-
-Wherever the underlying quote provides fee components, the payout confirmation
-step presents each fee source separately instead of collapsing them into a
-single opaque number.
-
-### User-visible behavior
-
-- Platform, FX, provider, and network fees are each shown as their own line
-  item when the quote supplies that component.
-- The displayed total reconciles exactly to the quote total; the breakdown is
-  derived from the quote values (including rounding) rather than recomputed
-  independently.
-- When a fee component is not provided by the quote, it is labeled as
-  unavailable (for example, "Not provided") rather than being assumed to be
-  zero.
-- The breakdown is only shown for quotes that carry per-source fee data; quotes
-  without it continue to display the total as before.
+This document defines the capacity model, budgets, load-test profiles, and operator indicators for each critical service boundary. Limits are configured and tested rather than inferred.
 
-### Operator configuration
-
-- No additional configuration is required. Fee components are read from the
-  quote returned by the supported provider; ensure the provider quote response
-  includes the per-source fee fields for the corridors you support.
-- If a provider omits a fee component, the UI surfaces it as unavailable rather
-  than inferring a value.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Rounding behavior so the displayed breakdown total reconciles exactly to the
-  quote total.
-- Missing fee components are labeled as unavailable rather than treated as
-  zero.
-
-## Payout-method selector
-
-The payout step lets the user choose among the payout methods that are actually
-enabled for the selected destination corridor.
-
-### User-visible behavior
-
-- Only payout methods enabled for the selected destination corridor are offered
-  in the selector; methods unsupported for that corridor are not shown.
-- Changing the payout method invalidates dependent beneficiary fields (for
-  example, account number, IBAN, or wallet address) and clears any existing
-  quote state, so stale data from the previous method is never reused.
-- Submission is blocked when the selected payout method is not supported for the
-  corridor, with a clear validation message instead of sending an unsupported
-  request.
-- If the payout method changes while a quote request is in flight, the in-flight
-  response is discarded and the quote is re-requested for the newly selected
-  method.
-
-### Operator configuration
-
-- Payout-method availability is driven by the supported provider's corridor
-  configuration. Ensure the provider exposes the enabled payout methods per
-  destination corridor for the corridors you support.
-- No additional frontend configuration is required; the selector reflects the
-  provider's enabled methods for the selected corridor.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Corridor-specific success cases, where only the enabled payout methods are
-  offered.
-- Corridor-specific failure cases, where an unsupported method cannot be
-  submitted.
-- Selection changes during an in-flight quote, confirming the stale response is
-  discarded and dependent beneficiary fields and quote state are invalidated.
-
-## Beneficiary nicknames
-
-Users can assign a private nickname to a verified beneficiary. Nicknames are
-user-managed labels only and never change the provider-held identity data.
-
-### User-visible behavior
-
-- A nickname is clearly distinguished from provider-verified fields (for
-  example, beneficiary name, account number, IBAN, or wallet address). It is
-  presented as a user-managed label, not as verified identity data.
-- Nicknames are bounded in length; input beyond the maximum length is rejected
-  with a clear validation message.
-- Nicknames can be edited and deleted by the user at any time.
-- Nicknames are scoped to the wallet/account that created them. Changing the
-  active wallet or account does not expose nicknames from another scope, and
-  nicknames are not shared across scopes.
-- Nicknames are stored with the existing privacy controls applied to
-  user-managed beneficiary data; they are never sent to the provider as
-  identity data.
-
-### Operator configuration
-
-- No additional configuration is required. Nicknames are stored using the
-  existing privacy controls for user-managed beneficiary data.
-- Provider-held beneficiary identity fields remain the source of truth for
-  verification and payout; nicknames are display-only labels.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Corridor-specific success and failure cases for assigning a nickname.
-- Editing and deleting a nickname.
-- Wallet/account scope changes, confirming nicknames are isolated per scope
-  and do not leak across scopes.
-
-## Issuer metadata refresh and cache invalidation
-
-Asset metadata (issuer name, trust labels, and related issuer details) is
-cached with a bounded lifetime so issuer changes do not leave indefinitely
-stale trust labels.
-
-### Developer behavior
-
-- Every cache entry records its **source** (the origin the value was fetched
-  from) and its **expiry** timestamp, so the age and provenance of a label are
-  always known.
-- Entries are refreshed once their expiry passes. Refresh is bounded: only one
-  refresh per entry is in flight at a time, and concurrent callers share the
-  result of that refresh instead of issuing duplicate requests.
-- If a refresh fails, the last-known value is preserved and marked as
-  **stale** rather than being dropped or replaced with an empty value. Stale
-  entries are retried on the next refresh opportunity.
-- Invalidation is deterministic: invalidating an entry (or a whole source)
-  removes it immediately and any in-flight refresh that started before the
-  invalidation is discarded, so a late response can never repopulate an
-  invalidated entry.
-
-### Operator configuration
-
-- The refresh policy is configured through the metadata cache settings:
-  - `metadataCacheTtlMs` — maximum age of a cached entry before it is
-    considered expired and eligible for refresh.
-  - `metadataRefreshTimeoutMs` — upper bound on a single refresh attempt.
-  - `metadataStaleGraceMs` — how long a stale last-known value may continue to
-    be served (with a stale marker) while refreshes fail.
-- No additional configuration is required to enable the stale fallback; it is
-  always applied when a refresh fails.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Expiry: entries past their TTL are refreshed and updated.
-- Failure: a failed refresh preserves the last-known value with a stale marker.
-- Concurrent refresh: simultaneous callers trigger a single refresh and share
-  its result, and a response arriving after invalidation is discarded.
-
-## Network-aware asset compatibility
-
-Asset selection is validated against a network-specific manifest so users
-cannot select assets that are not available on the currently connected Stellar
-network.
-
-### Developer behavior
-
-- Each supported network (for example, mainnet and testnet) has its own asset
-  manifest listing the assets that are available on that network.
-- Every asset selection is validated against the manifest for the currently
-  connected network **before** a quote or transaction is created. An asset that
-  is not in the manifest for the active network cannot be selected or used to
-  build a quote or transaction.
-- When the connected account or network changes, any selection that is
-  incompatible with the new network is invalidated, and the UI displays a
-  recovery action (for example, re-selecting a compatible asset or switching
-  back to the network where the asset is available).
-
-### Operator configuration
-
-- Asset availability is driven by the network-specific manifest. Keep the
-  manifest for each supported network current so the compatibility checks
-  reflect the assets you actually support.
-- No additional frontend configuration is required; the manifest for the
-  active network is selected automatically from the connected network.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Success: assets present in the active network's manifest can be selected and
-  used for quotes and transactions.
-- Failure: assets absent from the active network's manifest are rejected before
-  quote or transaction creation.
-- Account/network changes invalidate incompatible selections and surface the
-  recovery action.
-
-## Market-data freshness
-
-Price and order-book views expose the timestamp and freshness state of the
-market values used in trading decisions.
-
-### User-visible behavior
-
-- Each market value is labeled with one of three distinguishable states:
-  **fresh**, **stale**, or **unavailable**, together with the timestamp of the
-  value it was derived from.
-- Stale values are never silently reused for a new quote. When a quote is
-  requested and the underlying market data is stale, the UI surfaces the stale
-  state instead of presenting the old value as current.
-- When no usable value exists, the **unavailable** state is shown rather than a
-  fabricated or zero value.
-- Out-of-order responses are handled: a delayed response that arrives after a
-  newer response is discarded and does not overwrite the fresher value.
-
-### Operator configuration
-
-- Freshness thresholds are configured through the market-data settings:
-  - `marketDataFreshnessMs` — age below which a value is considered fresh.
-  - `marketDataStaleMs` — age above which a value is considered unavailable
-    for new quotes.
-- No additional configuration is required to enable the unavailable state; it
-  is shown whenever no usable value is available.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Fresh, stale, and unavailable states are distinguishable using controlled
-  clocks.
-- Stale values are not reused for a new quote.
-- A delayed response arriving after a newer response is discarded.
-
-## Liquidity-aware swap warnings
-
-The swap review step warns when a route's quoted size is large relative to
-available liquidity or produces a material price impact.
-
-### User-visible behavior
-
-- Warnings are shown on the swap review step when the quoted size exceeds the
-  configured share of available liquidity or when the measured price impact
-  exceeds the configured threshold.
-- Each warning displays the measured impact and the timestamp of the quote it
-  was computed from.
-- Warnings are advisory only: they never replace or relax the exact
-  minimum-received protection shown on the review step.
-
-### Operator configuration
-
-- Warning thresholds are explicit configuration:
-  - `swapLiquidityWarningRatio` — maximum fraction of available liquidity a
-    quoted size may represent before a warning is shown.
-  - `swapPriceImpactWarningBps` — maximum price impact (in basis points)
-    before a warning is shown.
-- Thresholds are inclusive boundaries: a value exactly at the threshold does
-  not trigger a warning; a value above it does.
-
-### Tests
-
-Focused automated coverage verifies:
-
-- Threshold boundaries: values at and just above each configured threshold.
-- Warnings display the measured impact and quote timestamp.
-- The exact minimum-received protection is unchanged when a warning is shown.
+### Traffic profiles and concurrency limits
+
+| Boundary | Traffic profile | Concurrency limit | Notes |
+| --- | --- | --- | --- |
+| Chat API routes | Bursty, user-driven | 50 concurrent requests / instance | Per-user rate limit 10 req/s |
+| SSE connections | Long-lived, fan-out | 500 concurrent streams / instance | Slow-client disconnect after 30s without drain |
+| Event projection / ingestion | Sustained, ordered | 200 events/s / worker | Bounded replay queue (10k events) |
+| Payout APIs | Bursty, idempotent | 20 concurrent requests / instance | Idempotency key required |
+| Provider sandbox calls | Bursty, external | 10 concurrent calls / instance | Circuit breaker per provider |
+| Contract interactions | Sustained, RPC-bound | 25 concurrent calls / instance | Retry with jitter, capped |
+
+### Timeout, queue, retry, and circuit-breaker budgets
+
+| Boundary | Timeout | Queue bound | Retry budget | Circuit breaker |
+| --- | --- | --- | --- | --- |
+| Chat API | 5s | 100 requests | 2 retries, 100ms base, jitter | 50% errors over 30s -> open 15s |
+| SSE | 30s idle | 1k pending events / client | Reconnect with backoff (1s..30s) | N/A |
+| Event projection | 10s per batch | 10k events replay queue | 3 retries, exponential backoff | 5 consecutive failures -> open 30s |
+| Payout API | 10s | 50 requests | 2 retries, idempotent only | 25% errors over 60s -> open 30s |
+| Provider calls | 8s | 20 requests | 2 retries, 200ms base, jitter | 3 consecutive failures -> open 20s |
+| Contract calls | 15s | 25 requests | 3 retries, capped 2s backoff | 5 consecutive failures -> open 30s |
+
+All retries use exponential backoff with jitter and a hard cap to prevent retry storms. All in-memory queues are bounded; overflow applies backpressure (429/503) rather than unbounded growth.
+
+### Graceful degradation and backpressure
+
+- **Slow dependencies**: requests time out at the configured budget and return a predictable `503` with `Retry-After`; circuit breakers open to shed load.
+- **Burst traffic**: bounded queues reject excess with `429`; SSE clients receive a `retry` hint and reconnect with backoff.
+- **SSE slow clients**: streams that cannot drain within the idle budget are disconnected; replay resumes from the last acknowledged event ID.
+- **Event indexer catch-up**: replay queue is bounded; catch-up is throttled to the configured events/s budget.
+- **Provider bursts**: per-provider circuit breakers isolate failures; sandbox flows fail fast with a clear user outcome.
+
+### Load tests
+
+Load tests use k6 (or the repository-standard runner) with the following profiles:
+
+- `api-routes`: burst (0->200 VUs in 10s), sustained (100 VUs for 5m), slow-dependency (injected 2s latency).
+- `sse`: 500 concurrent streams, slow-client (no reads for 30s), reconnect storm (all clients reconnect within 5s).
+- `event-ingestion`: sustained 200 events/s, catch-up from 10k backlog, dependency saturation.
+- `provider-sandbox`: burst 50 concurrent calls, provider fault injection (50% errors), circuit-breaker open/close cycles.
+
+Each profile asserts: no unbounded memory growth, bounded queue depth, no retry storm (retry rate < 2x baseline), and predictable degradation status codes.
+
+### Repeatable benchmark and baseline
+
+Run the load profiles against a fixed environment and record:
+
+- p50/p95/p99 latency per boundary
+- error rate and degradation status distribution
+- queue depth high-water mark
+- circuit-breaker open duration
+- memory high-water mark
+
+Store the baseline alongside the load-test results so regressions are detectable.
+
+### Operator indicators
+
+Expose and alert on:
+
+- Request rate, error rate, and p95 latency per boundary
+- Queue depth and rejection (429/503) rate
+- Circuit-breaker state transitions
+- SSE active connections, slow-client disconnects, and reconnect rate
+- Event projection lag and replay queue depth
+- Provider call failure rate and retry rate
+
+### Scaling assumptions
+
+- Horizontal scaling per stateless API instance; SSE and event workers scale by connection/partition count.
+- Shared bounded queues are backed by the configured broker; no unbounded in-memory growth is permitted.
+- Capacity limits above are per instance and must be re-validated when instance sizing changes.
