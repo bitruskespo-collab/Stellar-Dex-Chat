@@ -79,3 +79,6 @@ MIT
 
 <!-- handsoff-issue-525 -->
 - #525: Design a single end-to-end transaction lifecycle state machine
+
+<!-- handsoff-issue-527 -->
+- #527: Harden Soroban event projection for reorgs and out-of-order ledgers
