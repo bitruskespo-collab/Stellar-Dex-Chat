@@ -73,3 +73,6 @@ MIT
 
 <!-- handsoff-issue-187 -->
 - #187: Add storage TTL and rent-budget regression coverage
+
+<!-- handsoff-issue-395 -->
+- #395: Enforce corridor-specific payout amount bounds
