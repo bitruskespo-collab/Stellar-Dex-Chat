@@ -518,6 +518,7 @@ Repo Avatar
 - **integrations:** Dechat/dex_with_fiat_frontend/src/app/api/integrations/webhooks/route.ts
 - **integrations:** Dechat/dex_with_fiat_frontend/src/app/api/integrations/webhooks/deliveries/route.ts
 - **payout:** Sandbox scenarios, resettable dataset, contract explorer, integration example
+- Add Stellar market and quote contracts
 - **sdex:** Add reviewed offer creation
 - **sdex:** List account open offers
 - **sdex:** Add safe offer cancellation
@@ -1066,6 +1067,10 @@ Repo Avatar
 - #397 Break down payout fees by source
 - #398 Add a payout-method selector for eligible corridors
 - #399 Support user-managed beneficiary nicknames
+- #532 Instrument end-to-end traces and user-journey SLOs
+- #533 Build an offline-first frontend resilience and replay architec
+- #534 Establish cross-service load and capacity limits
+- #535 Create an authorization and privilege regression matrix
 - #528 Implement resilient Stellar RPC and Horizon transport failover
 - #529 Add distributed payout saga recovery and reconciliation
 - #530 Establish account and wallet session isolation guarantees
@@ -1457,6 +1462,13 @@ Repo Avatar
 - **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
+- **changelog:** Update changelog [skip ci]
+- **deps:** Bump uuid in /Dechat/dex_with_fiat_frontend
+- **deps:** Bump framer-motion in /Dechat/dex_with_fiat_frontend
+- **deps-dev:** Bump @vitejs/plugin-react
+- **deps-dev:** Bump typescript in /Dechat/dex_with_fiat_frontend
+- **deps-dev:** Bump @testing-library/jest-dom
+- **deps:** Bump lucide-react in /Dechat/dex_with_fiat_frontend
 
 ### Deprecated
 
