@@ -525,6 +525,7 @@ Repo Avatar
 - **portfolio:** Summarize Stellar asset balances
 - Add quote-reviewed Stellar swap trading flow
 - **notifications:** Add quiet-hour timezone controls and localized templates
+- Add local asset pinning and reordering
 
 ### Fixed
 
@@ -1485,6 +1486,7 @@ Repo Avatar
 - **changelog:** Update changelog [skip ci]
 - **deps:** Bump react-window and @types/react-window
 - **deps:** Bump @google/generative-ai
+- **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
 - **changelog:** Update changelog [skip ci]
