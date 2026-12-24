@@ -16,6 +16,20 @@ never changes or hides the raw balance. Native XLM is currently the only asset
 with a trusted price mapping; trustline symbols alone are not sufficient to
 establish an issuer's identity or valuation.
 
+## Portfolio asset pins
+
+The Portfolio screen supports a browser-local list of up to 100 pinned assets.
+Pins are independent of account balances and are stored in a versioned
+`localStorage` record scoped to the user's local browser profile; switching
+wallet accounts or networks does not change the pinned list. Users can pin XLM
+or an issued asset by code and Stellar issuer, reorder or unpin entries, and
+pin assets that are not currently held. In the balances table, pinned assets
+appear before unpinned balances and retain the saved pin order. Invalid or
+corrupted records are safely reduced to valid entries (or an empty list), and
+older unversioned/version-zero records are migrated to the current schema.
+These pins are for display and organization only; they do not add a trustline,
+change a balance, or enable unsupported trading.
+
 Creating an offer requires a separate review step before the wallet is asked
 to sign. Cancelling an offer shows its identifier and asset pair, then refreshes
 the offer on Horizon and verifies the connected wallet again before requesting
