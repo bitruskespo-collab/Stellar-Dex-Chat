@@ -37,7 +37,7 @@ jobs:
           fi
 
       - name: Run actionlint
-        uses: reviewdog/action-actionlint@6c5efc3e507f3a0678fe69e82423dfe41edc86b8 # v1.44.0
+        uses: reviewdog/action-actionlint@2dc839cec79c4b1c58e2558f6816d6d18cfe4cf8 # v1.44.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           reporter: github-pr-check
